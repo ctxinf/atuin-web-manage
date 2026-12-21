@@ -5,9 +5,7 @@
 
 <p align="center">A local web UI for managing <a href="https://github.com/atuinsh/atuin">atuin</a> shell history</p>
 
-The atuin CLI is great for finding commands, but not for cleaning up the
-noise: half-typed one-liners, secrets you accidentally pasted, huge
-multi-line blobs that clutter `Ctrl+R`. This is a small web page for that.
+<p align="center">Your history as a list: view, filter, clean up.</p>
 
 <img src="./docs/img/screenshot.webp" alt="atuin-web-manage main view"/>
 
@@ -28,15 +26,13 @@ multi-line blobs that clutter `Ctrl+R`. This is a small web page for that.
 
 ## Features
 
-- **Search** — fuzzy, full-text and prefix modes, with atuin's filter modes
-  (global, host, session, directory, workspace, preload)
-- **Filters** — multi-line only, text columns, time, command length;
-  or click a cell to filter by its value
-- **Clean up** — click / Shift-click to select, edit a record, bulk-delete,
-  or remove duplicates across the whole database (with preview)
-- **Query history & favorites** — saved locally in your browser
-- **Status** — atuin version, database location and size, record counts
-- Single binary with the UI embedded; light/dark theme, configurable columns
+- **List** — every record in a table: time, command, cwd, exit code, duration
+- **Filter** — fuzzy / full-text / prefix search, atuin filter modes
+  (global, host, session, directory, workspace), multi-line, time, length
+- **Clean up** — select (click / Shift-click), edit, bulk-delete,
+  remove duplicates
+- Query history & favorites; database status; light/dark theme
+- Single binary, UI embedded
 
 ## Install
 
