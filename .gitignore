@@ -16,3 +16,7 @@
 # Agents / assistants
 AGENTS.md
 .claude/
+*.md
+todo.*
+/node_modules
+/dist/

@@ -46,3 +46,7 @@ codegen-units = 1
 [profile.dist]
 inherits = "release"
 lto = "thin"
+
+[profile.dev]
+debug = 0
+incremental = true

@@ -9,7 +9,7 @@ multi-line blobs that clutter `Ctrl+R`.
 
 ## Features
 
-Search, filter (incl. multi-line only), inline edit, and checkbox bulk delete
+Search, filter (incl. multi-line only), command editing, and checkbox bulk delete
 against your atuin history. Changes take effect in `Ctrl+R` immediately.
 
 > **Warning:** this project assumes that atuin sync is disabled and history is
@@ -35,7 +35,9 @@ brew install ctxinf/tap/atuin-web-manage
 
 ### Option 2 — Clone and build
 
-Requires a Rust toolchain (stable, 2021 edition).
+Requires stable Rust, Node.js and npm. Cargo installs frontend dependencies
+with `npm ci` on a clean checkout and builds the embedded UI. The resulting
+binary runs without Node.js.
 
 ```
 git clone https://github.com/ctxinf/atuin-web-manage
@@ -63,14 +65,38 @@ non-loopback address.
 
 ## Search
 
-Use the compact `sort by: time | relevance` controls below the search box:
+Global + Fuzzy follows Atuin 18.16.1 interactive search with smart sort
+disabled. It ranks the newest 200 unique matching user commands before
+pagination. Full text matches contiguous terms. Prefix matches the start
+of the command and accepts `*`. Enable **All records** for uncapped,
+newest-first results including agent commands and duplicates.
 
-- **relevance** (default) matches Atuin **18.16.1** default interactive
-  **GLOBAL / fuzzy / smart_sort=false** search: smart case, query operators,
-  regex, user-author filtering, deduplication, and minspan ranking. Like the
-  CLI, it ranks the newest **200 unique matching commands**, then paginates.
-- **time** keeps every matching history record, including duplicates and agent
-  records, ordered newest first for editing and deletion.
+Host, Session and Directory use the latest recorded value initially.
+Choose another value or enter a workspace root to match a path prefix.
+Session preload includes records before the chosen UUIDv7 session began.
+Other session IDs fall back to session-only matching. The browser has no
+active shell or Git context. Time ranges use local
+time with an exclusive end. Length counts Unicode characters.
+
+Click a row to select it, Shift-click for a range, or use the page checkbox.
+Selection is page-local. Select one row to edit. The duplicate cleanup
+preview covers the entire database. Columns and theme persist locally.
+
+### Frontend development
+
+Run `npm run preview` and open http://127.0.0.1:28057. This starts the
+Rust server against your local Atuin database. Edits and deletes are real.
+To preview against a copy on another port, use
+
+```sh
+npm run preview -- --db /path/to/history-copy.db --bind 127.0.0.1:9000
+```
+
+Restart the preview after changing `web/`. Cargo rebuilds the React bundle
+when inputs change and embeds it in the binary. Use `npm run build` to
+generate only the frontend. The generated `dist/` directory is ignored.
+
+### Query syntax
 
 `A B C` matches `A yy B yxxx C lyy`. Operators include `'exact`, `^prefix`,
 `suffix$`, `!exclude`, `|`, and `r/regex/`. SQL wildcards follow Atuin's behavior.

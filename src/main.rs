@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 mod atuin_query;
 mod search;
 
-static INDEX_HTML: &str = include_str!("../static/index.html");
+static INDEX_HTML: &str = include_str!("../dist/index.html");
 
 #[derive(Parser, Debug)]
 #[command(about = "Local web UI to manage atuin shell history")]
@@ -44,6 +44,8 @@ struct HistoryRow {
     command: String,
     cwd: String,
     hostname: String,
+    #[serde(flatten)]
+    extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Default, Deserialize, PartialEq)]
@@ -54,7 +56,29 @@ enum SortOrder {
     Relevance,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+enum SearchMode {
+    #[default]
+    Fuzzy,
+    FullText,
+    Prefix,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum FilterMode {
+    #[default]
+    Global,
+    Host,
+    Session,
+    #[serde(rename = "session-preload")]
+    SessionPreload,
+    Directory,
+    Workspace,
+}
+
+#[derive(Debug, Default, Deserialize)]
 struct ListQuery {
     #[serde(default)]
     q: String,
@@ -66,6 +90,17 @@ struct ListQuery {
     multiline: bool,
     #[serde(default)]
     sort: SortOrder,
+    #[serde(default)]
+    mode: SearchMode,
+    #[serde(default)]
+    filter: FilterMode,
+    #[serde(default)]
+    context: String,
+    #[serde(default)]
+    all: bool,
+    after: Option<i64>,
+    before: Option<i64>,
+    min_length: Option<u32>,
 }
 fn default_limit() -> i64 {
     50
@@ -129,6 +164,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         .route("/", get(index))
         .route("/api/history", get(list_history))
+        .route("/api/contexts/:field", get(contexts))
         .route("/api/stats", get(stats))
         .route("/api/delete", post(delete_history))
         .route("/api/dedupe/preview", get(dedupe_preview))
@@ -157,13 +193,35 @@ fn map_err<E: std::fmt::Display>(e: E) -> (StatusCode, String) {
     (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
 }
 
+async fn contexts(
+    State(state): State<AppState>,
+    Path(field): Path<String>,
+) -> Result<Json<Vec<String>>, (StatusCode, String)> {
+    if !matches!(field.as_str(), "hostname" | "session" | "cwd") {
+        return Err((StatusCode::BAD_REQUEST, "Unknown context".into()));
+    }
+    let conn = state.conn.lock().unwrap();
+    let sql = format!(
+        "SELECT {field} FROM history
+        WHERE deleted_at IS NULL AND {field} IS NOT NULL
+        GROUP BY {field} ORDER BY max(timestamp) DESC"
+    );
+    let mut stmt = conn.prepare(&sql).map_err(map_err)?;
+    let values = stmt
+        .query_map([], |r| r.get(0))
+        .map_err(map_err)?
+        .collect::<Result<_, _>>()
+        .map_err(map_err)?;
+    Ok(Json(values))
+}
+
 async fn list_history(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<ListResp>, (StatusCode, String)> {
     let limit = q.limit.clamp(1, 500);
     let offset = q.offset.max(0);
-    if !search::valid_regexes(&q.q) {
+    if q.mode != SearchMode::Prefix && !search::valid_regexes(&q.q) {
         return Ok(Json(ListResp {
             total: 0,
             rows: Vec::new(),
@@ -171,8 +229,8 @@ async fn list_history(
     }
     let conn = state.conn.lock().unwrap();
     let has_author = conn.prepare("SELECT author FROM history LIMIT 0").is_ok();
-    let relevance = q.sort == SortOrder::Relevance;
-    let sql = search::query(&q.q, relevance, q.multiline, has_author);
+    let relevance = !q.all && q.sort == SortOrder::Relevance;
+    let sql = search::query(&q, relevance, has_author);
     let inner = sql.trim().trim_end_matches(';');
     let (total, rows) = if relevance {
         // Match CLI: newest 200 distinct results first, rank that entire set,
@@ -183,7 +241,7 @@ async fn list_history(
             .map_err(map_err)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(map_err)?;
-        if !q.q.is_empty() {
+        if q.mode == SearchMode::Fuzzy && !q.q.is_empty() {
             search::reorder(&q.q, &mut rows);
         }
         let total = rows.len() as i64;
@@ -214,14 +272,37 @@ async fn list_history(
 }
 
 fn row_to_history(r: &rusqlite::Row) -> rusqlite::Result<HistoryRow> {
+    use rusqlite::types::ValueRef;
+    let mut extra = std::collections::BTreeMap::new();
+    for name in r.as_ref().column_names() {
+        if matches!(
+            name,
+            "id" | "timestamp" | "duration" | "exit" | "command" | "cwd" | "hostname"
+        ) {
+            continue;
+        }
+        let value = match r.get_ref(name)? {
+            ValueRef::Null => serde_json::Value::Null,
+            ValueRef::Integer(n) => n.to_string().into(),
+            ValueRef::Real(n) => n.into(),
+            ValueRef::Text(t) => String::from_utf8_lossy(t).into_owned().into(),
+            ValueRef::Blob(bytes) => bytes
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+                .into(),
+        };
+        extra.insert(name.to_string(), value);
+    }
     Ok(HistoryRow {
-        id: r.get(0)?,
-        timestamp: r.get(1)?,
-        duration: r.get(2)?,
-        exit: r.get(3)?,
-        command: r.get(4)?,
-        cwd: r.get(5)?,
-        hostname: r.get(6)?,
+        extra,
+        id: r.get("id")?,
+        timestamp: r.get("timestamp")?,
+        duration: r.get("duration")?,
+        exit: r.get("exit")?,
+        command: r.get("command")?,
+        cwd: r.get("cwd")?,
+        hostname: r.get("hostname")?,
     })
 }
 
@@ -249,6 +330,7 @@ async fn delete_history(
 
 #[derive(Debug, Serialize)]
 struct StatsResp {
+    columns: Vec<String>,
     total: i64,
     distinct_commands: i64,
     oldest_ts: Option<i64>,
@@ -278,7 +360,15 @@ async fn stats(State(state): State<AppState>) -> Result<Json<StatsResp>, (Status
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(map_err)?;
+    let columns = conn
+        .prepare("SELECT * FROM history LIMIT 0")
+        .map_err(map_err)?
+        .column_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     Ok(Json(StatsResp {
+        columns,
         total,
         distinct_commands,
         oldest_ts,
@@ -396,6 +486,7 @@ mod search_api_tests {
                     offset,
                     multiline,
                     sort: SortOrder::Time,
+                    ..Default::default()
                 }),
             )
             .await

@@ -1,4 +1,4 @@
-//! Default GLOBAL fuzzy search, pinned to Atuin v18.16.1.
+//! Database search modes, pinned to Atuin v18.16.1.
 //! SQL construction and ranking adapted from atuin-client database.rs/ordering.rs.
 //! Copyright (c) 2021 Ellie Huxtable. MIT; see ../licenses/Atuin-MIT.txt.
 use crate::{
@@ -30,58 +30,102 @@ pub fn valid_regexes(query: &str) -> bool {
     })
 }
 
-pub fn query(query: &str, relevance: bool, multiline: bool, has_author: bool) -> String {
+// Atuin UUIDv7 session IDs store the start time in milliseconds.
+fn session_start(id: &str) -> Option<i64> {
+    let hex = id.replace('-', "");
+    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) || hex.as_bytes()[12] != b'7'
+    {
+        return None;
+    }
+    i64::from_str_radix(&hex[..12], 16)
+        .ok()?
+        .checked_mul(1_000_000)
+}
+
+pub fn query(q: &crate::ListQuery, relevance: bool, has_author: bool) -> String {
+    use crate::{FilterMode, SearchMode};
+    let query = &q.q;
     let mut sql = SqlBuilder::select_from("history");
-    sql.field("id, timestamp, duration, exit, command, cwd, hostname");
-    sql.order_desc("timestamp");
+    sql.field("history.*");
     if relevance {
+        sql.order_desc("timestamp");
         sql.group_by("command").having("max(timestamp)").limit(200);
     }
     let mut regexes = Vec::new();
     let mut is_or = false;
-    for token in QueryTokenizer::new(query) {
-        // TODO smart case mode could be made configurable like in fzf
-        let (is_glob, glob) = if token.has_uppercase() {
-            (true, "*")
-        } else {
-            (false, "%")
-        };
-        let param = match token {
-            QueryToken::Regex(r) => {
-                regexes.push(String::from(r));
-                continue;
-            }
-            QueryToken::Or => {
-                if !is_or {
-                    is_or = true;
+    if q.mode == SearchMode::Prefix {
+        sql.and_where_like_left("command", query.replace('*', "%"));
+    } else {
+        for token in QueryTokenizer::new(query) {
+            // TODO smart case mode could be made configurable like in fzf
+            let (is_glob, glob) = if token.has_uppercase() {
+                (true, "*")
+            } else {
+                (false, "%")
+            };
+            let param = match token {
+                QueryToken::Regex(r) => {
+                    regexes.push(String::from(r));
                     continue;
-                } else {
-                    format!("{glob}|{glob}")
+                }
+                QueryToken::Or => {
+                    if !is_or {
+                        is_or = true;
+                        continue;
+                    } else {
+                        format!("{glob}|{glob}")
+                    }
+                }
+                QueryToken::MatchStart(term, _) => {
+                    format!("{term}{glob}")
+                }
+                QueryToken::MatchEnd(term, _) => {
+                    format!("{glob}{term}")
+                }
+                QueryToken::MatchFull(term, _) => {
+                    format!("{glob}{term}{glob}")
+                }
+                QueryToken::Match(term, _) if q.mode == SearchMode::FullText => {
+                    format!("{glob}{term}{glob}")
+                }
+                QueryToken::Match(term, _) => term.split("").collect::<Vec<_>>().join(glob),
+            };
+
+            let op = if is_glob { "GLOB" } else { "LIKE" };
+            let inverse = if token.is_inverse() { "NOT " } else { "" };
+            let condition = format!("command {inverse}{op} {}", quote(param));
+            if is_or {
+                sql.or_where(condition);
+            } else {
+                sql.and_where(condition);
+            }
+            is_or = false;
+        }
+    }
+    match q.filter {
+        FilterMode::Global => &mut sql,
+        FilterMode::Host => sql.and_where_eq("lower(hostname)", quote(q.context.to_lowercase())),
+        FilterMode::Session | FilterMode::SessionPreload => {
+            sql.and_where_eq("session", quote(&q.context));
+            if matches!(q.filter, FilterMode::SessionPreload) {
+                if let Some(start) = session_start(&q.context) {
+                    sql.or_where_lt("timestamp", start);
                 }
             }
-            QueryToken::MatchStart(term, _) => {
-                format!("{term}{glob}")
-            }
-            QueryToken::MatchEnd(term, _) => {
-                format!("{glob}{term}")
-            }
-            QueryToken::MatchFull(term, _) => {
-                format!("{glob}{term}{glob}")
-            }
-            QueryToken::Match(term, _) => term.split("").collect::<Vec<_>>().join(glob),
-        };
-
-        let op = if is_glob { "GLOB" } else { "LIKE" };
-        let inverse = if token.is_inverse() { "NOT " } else { "" };
-        let condition = format!("command {inverse}{op} {}", quote(param));
-        if is_or {
-            sql.or_where(condition);
-        } else {
-            sql.and_where(condition);
+            &mut sql
         }
-        is_or = false;
+        FilterMode::Directory => sql.and_where_eq("cwd", quote(&q.context)),
+        FilterMode::Workspace => sql.and_where_like_left("cwd", &q.context),
+    };
+    if let Some(n) = q.min_length {
+        sql.and_where(format!("length(command) > {n}"));
     }
-
+    if let Some(n) = q.after {
+        sql.and_where(format!("timestamp >= {n}"));
+    }
+    if let Some(n) = q.before {
+        sql.and_where(format!("timestamp < {n}"));
+    }
     for regex in regexes {
         sql.and_where("command regexp ?".bind(&regex));
     }
@@ -98,7 +142,7 @@ pub fn query(query: &str, relevance: bool, multiline: bool, has_author: bool) ->
         ));
     }
     sql.and_where_is_null("deleted_at");
-    if multiline {
+    if q.multiline {
         sql.and_where("instr(command, char(10)) > 0");
     }
     sql.sql().expect("valid static SQL structure")
@@ -149,11 +193,77 @@ mod tests {
         .unwrap();
     }
 
+    #[test]
+    fn database_modes_and_filters() {
+        use crate::{FilterMode, SearchMode};
+        let conn = database();
+        conn.execute_batch("ALTER TABLE history ADD COLUMN session TEXT DEFAULT 'abc'")
+            .unwrap();
+        insert(&conn, 1, "g i t");
+        insert(&conn, 2, "sudo git");
+        insert(&conn, 3, "git 你好");
+        conn.execute("UPDATE history SET cwd='/repo/src' WHERE id='3'", [])
+            .unwrap();
+        let mut q = ListQuery {
+            q: "git".into(),
+            mode: SearchMode::FullText,
+            ..Default::default()
+        };
+        let ids = |q: &ListQuery| {
+            conn.prepare(&query(q, true, true))
+                .unwrap()
+                .query_map([], crate::row_to_history)
+                .unwrap()
+                .map(|r| {
+                    let row = r.unwrap();
+                    assert_eq!(row.extra["session"], "abc");
+                    row.id
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&q), ["3", "2"]);
+        q.mode = SearchMode::Prefix;
+        q.q = "g*t".into();
+        assert_eq!(ids(&q), ["3", "1"]);
+        q.mode = SearchMode::Fuzzy;
+        q.q = "git".into();
+        q.after = Some(2);
+        q.before = Some(3);
+        assert_eq!(ids(&q), ["2"]);
+        q.before = None;
+        q.min_length = Some(6);
+        assert_eq!(ids(&q), ["2"]);
+        q.min_length = None;
+        for (filter, context, expected) in [
+            (FilterMode::Host, "HOST:USER", vec!["3", "2"]),
+            (FilterMode::Directory, "/repo", vec![]),
+            (FilterMode::Workspace, "/repo", vec!["3"]),
+            (FilterMode::Session, "other", vec![]),
+            (
+                FilterMode::SessionPreload,
+                "00000000-0001-7000-8000-000000000000",
+                vec!["3", "2"],
+            ),
+            (FilterMode::SessionPreload, "other", vec![]),
+        ] {
+            q.filter = filter;
+            q.context = context.into();
+            assert_eq!(ids(&q), expected);
+        }
+    }
+
     fn matches(input: &str, command: &str) -> bool {
         let conn = database();
         insert(&conn, 1, command);
         let result = conn
-            .prepare(&query(input, true, false, true))
+            .prepare(&query(
+                &ListQuery {
+                    q: input.into(),
+                    ..Default::default()
+                },
+                true,
+                true,
+            ))
             .unwrap()
             .query_map([], crate::row_to_history)
             .unwrap()
@@ -209,6 +319,7 @@ mod tests {
                 offset,
                 limit,
                 multiline: false,
+                ..Default::default()
             }),
         )
         .await
@@ -278,7 +389,16 @@ mod tests {
         for (id, command) in [(1, "GIT"), (2, "git"), (3, "g i t")] {
             insert(&conn, id, command);
         }
-        let mut stmt = conn.prepare(&query("git", true, false, true)).unwrap();
+        let mut stmt = conn
+            .prepare(&query(
+                &ListQuery {
+                    q: "git".into(),
+                    ..Default::default()
+                },
+                true,
+                true,
+            ))
+            .unwrap();
         let mut rows = stmt
             .query_map([], crate::row_to_history)
             .unwrap()
