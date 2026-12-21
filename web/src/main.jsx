@@ -17,6 +17,7 @@ import {
   CircleHelp,
   ChevronLeft,
   ChevronRight,
+  TriangleAlert,
 } from "lucide-react";
 import {
   Group,
@@ -151,7 +152,7 @@ function Editor({ row, close, save, busy }) {
   );
 }
 
-function StatusModal({ stats, close, onRefresh, loading }) {
+function StatusModal({ stats, close, onRefresh, onDedupe, loading, busy }) {
   let dialog = useRef();
   useEffect(() => {
     dialog.current.showModal();
@@ -179,6 +180,26 @@ function StatusModal({ stats, close, onRefresh, loading }) {
         {stats ? (
           <dl className="kv-grid status-kv">
             <div>
+              <dt>ATUIN VERSION</dt>
+              <dd>
+                {stats.atuin_version ? (
+                  stats.atuin_version
+                ) : (
+                  <span className="dim">Not found</span>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>ATUIN LOCATION</dt>
+              <dd className="mono-path">
+                {stats.atuin_path ? (
+                  stats.atuin_path
+                ) : (
+                  <span className="dim">Not found</span>
+                )}
+              </dd>
+            </div>
+            <div>
               <dt>DB LOCATION</dt>
               <dd className="mono-path">{stats.db_path || "—"}</dd>
             </div>
@@ -205,7 +226,18 @@ function StatusModal({ stats, close, onRefresh, loading }) {
             </div>
             <div>
               <dt>DUPLICATES</dt>
-              <dd>{format(dupes)}</dd>
+              <dd className="status-dupes-row">
+                <span>{format(dupes)}</span>
+                <button
+                  type="button"
+                  className="danger status-inline-btn"
+                  disabled={busy || loading || dupes === 0}
+                  onClick={onDedupe}
+                >
+                  <Trash2 />
+                  REMOVE DUPLICATES
+                </button>
+              </dd>
             </div>
             <div>
               <dt>SOFT-DELETED</dt>
@@ -227,24 +259,88 @@ function StatusModal({ stats, close, onRefresh, loading }) {
                 </span>
               </dd>
             </div>
-            <div>
-              <dt>SCHEMA COLUMNS</dt>
-              <dd>
-                {stats.columns?.length ?? 0}{" "}
-                <span className="dim">[{stats.columns?.join(", ")}]</span>
-              </dd>
-            </div>
           </dl>
         ) : (
           <div className="empty">LOADING TELEMETRY…</div>
         )}
         <div className="modal-foot">
-          <button type="button" disabled={loading} onClick={onRefresh}>
+          <button type="button" disabled={loading || busy} onClick={onRefresh}>
             <RefreshCw />
             REFRESH
           </button>
           <button type="button" className="primary" onClick={close}>
             CLOSE
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+function DedupeModal({ preview, error, busy, close, confirm }) {
+  let dialog = useRef();
+  useEffect(() => {
+    dialog.current.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="confirm-dialog"
+      onCancel={(e) => {
+        if (busy) e.preventDefault();
+        else close();
+      }}
+      onClick={(e) => {
+        if (e.target === dialog.current && !busy) close();
+      }}
+    >
+      <div className="modal-body">
+        <div className="modal-head danger-head">
+          <span className="modal-title-row">
+            <TriangleAlert />
+            <span>WARNING // REMOVE DUPLICATES</span>
+          </span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={close}
+            aria-label="Close"
+          >
+            <X />
+          </button>
+        </div>
+        <div className="confirm-warning">
+          <p>
+            Permanently delete <strong>{format(preview.duplicates)}</strong>{" "}
+            duplicate records across all{" "}
+            <strong>{format(preview.total)}</strong> active records, regardless
+            of current filters?
+          </p>
+          <p className="dim">
+            Keeps the newest copy of each distinct command (
+            {format(preview.distinct_commands)} unique commands will remain).
+            This action cannot be undone.
+          </p>
+        </div>
+        {error && (
+          <p className="error-banner" role="alert">
+            [ERROR] {error}
+          </p>
+        )}
+        <div className="modal-foot">
+          <button type="button" disabled={busy} onClick={close}>
+            CANCEL
+          </button>
+          <button
+            type="button"
+            className="danger-solid"
+            disabled={busy}
+            onClick={confirm}
+          >
+            <Trash2 />
+            {busy
+              ? "REMOVING…"
+              : `DELETE ${format(preview.duplicates)} DUPLICATES`}
           </button>
         </div>
       </div>
@@ -273,6 +369,8 @@ function App() {
   const [loading, wait] = useState(true);
   const [editor, edit] = useState(null);
   const [statusOpen, setStatusOpen] = useState(false);
+  const [dedupePreview, setDedupePreview] = useState(null);
+  const [dedupeError, setDedupeError] = useState("");
   const [notice, tell] = useState("");
 
   const search = useRef();
@@ -289,7 +387,8 @@ function App() {
         e.key === "/" &&
         !["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) &&
         !editor &&
-        !statusOpen
+        !statusOpen &&
+        !dedupePreview
       ) {
         e.preventDefault();
         search.current.focus();
@@ -297,7 +396,7 @@ function App() {
     }
     document.addEventListener("keydown", focus);
     return () => document.removeEventListener("keydown", focus);
-  }, [editor, statusOpen]);
+  }, [editor, statusOpen, dedupePreview]);
 
   function change(part) {
     set({ ...f, ...part });
@@ -390,23 +489,42 @@ function App() {
     return () => clearTimeout(t);
   }, [notice]);
 
+  async function requestDedupe() {
+    lock(true);
+    setDedupeError("");
+    try {
+      let preview = await api("dedupe/preview");
+      if (!preview.duplicates) {
+        tell("NO DUPLICATES FOUND");
+        refresh();
+        return;
+      }
+      setDedupePreview(preview);
+    } catch (e) {
+      fail(e.message);
+    } finally {
+      lock(false);
+    }
+  }
+
+  async function confirmDedupe() {
+    lock(true);
+    setDedupeError("");
+    try {
+      let result = await api("dedupe", { method: "POST" });
+      setDedupePreview(null);
+      tell(result.affected + " DUPLICATES REMOVED");
+      refresh();
+    } catch (e) {
+      setDedupeError(e.message);
+    } finally {
+      lock(false);
+    }
+  }
+
   async function mutate(path, body) {
     lock(true);
     try {
-      if (path === "dedupe") {
-        let { duplicates, total } = await api("dedupe/preview");
-        if (!duplicates) return tell("NO DUPLICATES FOUND");
-        if (
-          !confirm(
-            "Permanently delete " +
-              duplicates +
-              " duplicates across ALL " +
-              total +
-              " records, regardless of filters? Keeps the newest copy of each command.",
-          )
-        )
-          return;
-      }
       if (
         path === "delete" &&
         !confirm("Permanently delete " + selected.length + " selected records?")
@@ -704,7 +822,7 @@ function App() {
             <span>DELETE{selected.length ? ` (${selected.length})` : ""}</span>
           </button>
           <Menu label={<Ellipsis aria-label="More options" />} hideCaret>
-            {(close) => (
+            {() => (
               <div className="more-menu">
                 <div className="popup-title">DISPLAY</div>
                 <SwitchRow
@@ -728,19 +846,6 @@ function App() {
                   checked={constrainedWidth}
                   onChange={setConstrainedWidth}
                 />
-                <hr className="menu-sep" />
-                <div className="popup-title">MAINTENANCE</div>
-                <button
-                  type="button"
-                  className="danger full-btn"
-                  disabled={busy}
-                  onClick={() => {
-                    close();
-                    mutate("dedupe");
-                  }}
-                >
-                  REMOVE DUPLICATES…
-                </button>
               </div>
             )}
           </Menu>
@@ -864,8 +969,23 @@ function App() {
           <StatusModal
             stats={stats}
             loading={loading}
+            busy={busy}
             onRefresh={refresh}
+            onDedupe={requestDedupe}
             close={() => setStatusOpen(false)}
+          />
+        )}
+
+        {dedupePreview && (
+          <DedupeModal
+            preview={dedupePreview}
+            error={dedupeError}
+            busy={busy}
+            confirm={confirmDedupe}
+            close={() => {
+              setDedupePreview(null);
+              setDedupeError("");
+            }}
           />
         )}
 

@@ -332,6 +332,8 @@ async fn delete_history(
 
 #[derive(Debug, Serialize)]
 struct StatsResp {
+    atuin_version: Option<String>,
+    atuin_path: Option<String>,
     db_path: String,
     db_size_bytes: u64,
     wal_size_bytes: u64,
@@ -345,7 +347,69 @@ struct StatsResp {
     newest_ts: Option<i64>,
 }
 
+fn is_executable_file(path: &std::path::Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn find_atuin_binary() -> Option<PathBuf> {
+    let bin_name = if cfg!(windows) { "atuin.exe" } else { "atuin" };
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(bin_name);
+            if is_executable_file(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let fallback = PathBuf::from(home).join(".atuin/bin").join(bin_name);
+        if is_executable_file(&fallback) {
+            return Some(fallback);
+        }
+    }
+    None
+}
+
+fn detect_atuin() -> (Option<String>, Option<String>) {
+    let Some(path) = find_atuin_binary() else {
+        return (None, None);
+    };
+    let path_str = path.display().to_string();
+    let version = std::process::Command::new(&path)
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| {
+            let trimmed = s.trim();
+            trimmed
+                .strip_prefix("atuin ")
+                .unwrap_or(trimmed)
+                .to_string()
+        })
+        .filter(|s| !s.is_empty());
+    (version, Some(path_str))
+}
+
 async fn stats(State(state): State<AppState>) -> Result<Json<StatsResp>, (StatusCode, String)> {
+    let (atuin_version, atuin_path) = tokio::task::spawn_blocking(detect_atuin)
+        .await
+        .unwrap_or((None, None));
     let db_path = state.db_path.display().to_string();
     let db_size_bytes = std::fs::metadata(&state.db_path).map(|m| m.len()).unwrap_or(0);
     let mut wal_os = state.db_path.as_os_str().to_os_string();
@@ -397,6 +461,8 @@ async fn stats(State(state): State<AppState>) -> Result<Json<StatsResp>, (Status
         .map(str::to_owned)
         .collect();
     Ok(Json(StatsResp {
+        atuin_version,
+        atuin_path,
         db_path,
         db_size_bytes,
         wal_size_bytes,
