@@ -21,8 +21,8 @@
   /* Atuin brand accents (turtle blue & green) */
   --brand-blue: #0284c7;
   --brand-green: #16a34a;
-  --accent: #0f2933;
-  --on-accent: #fcf8ef;
+  --accent: #0284c7;
+  --on-accent: #ffffff;
   --danger: #c42b23;
   --danger-bg: rgba(196, 43, 35, 0.09);
 
@@ -57,8 +57,8 @@
 
   --brand-blue: #4cc4ff;
   --brand-green: #4ade80;
-  --accent: #f2ead6;
-  --on-accent: #0e2832;
+  --accent: #0284c7;
+  --on-accent: #ffffff;
   --danger: #ff6b57;
   --danger-bg: rgba(255, 107, 87, 0.14);
 
@@ -92,8 +92,8 @@
 
     --brand-blue: #4cc4ff;
     --brand-green: #4ade80;
-    --accent: #f2ead6;
-    --on-accent: #0e2832;
+    --accent: #0284c7;
+    --on-accent: #ffffff;
     --danger: #ff6b57;
     --danger-bg: rgba(255, 107, 87, 0.14);
 
