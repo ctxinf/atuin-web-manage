@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Minimal Web Browser Window Frame (Web Manage) -->
+  <rect x="3" y="4" width="58" height="56" rx="7" fill="#fcf8ef" stroke="#13262e" stroke-width="2.8"/>
+  <path d="M3 14 H61 V11 A7 7 0 0 0 54 4 H10 A7 7 0 0 0 3 11 Z" fill="#0f2933"/>
+  <!-- Browser window dots -->
+  <circle cx="11" cy="9.2" r="2" fill="#22c55e"/>
+  <circle cx="18" cy="9.2" r="2" fill="#4cc4ff"/>
+  <circle cx="25" cy="9.2" r="2" fill="#f2ead6"/>
+  <!-- Mini manage/slider bars in top-right of browser bar -->
+  <path d="M40 9.2 H54" stroke="#4cc4ff" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="49" cy="9.2" r="2.2" fill="#fcf8ef"/>
+
+  <!-- Prominent Atuin Turtle -->
+  <g transform="translate(0, 4)">
+    <!-- Back-left leg -->
+    <path d="M13 39 C10 40 9 43 10 47 C11 49 15 49 17 47 L18 42 Z" fill="#1ea84f" stroke="#13262e" stroke-width="2.3" stroke-linejoin="round"/>
+    <!-- Shell base -->
+    <path d="M13 35 L16 23 L25 18 L38 19 L47 26 L48 37 L42 45 L21 45 L14 41 Z" fill="#0284c7" stroke="#13262e" stroke-width="2.5" stroke-linejoin="round"/>
+    <!-- Shell upper facets -->
+    <path d="M16 23 L25 18 L38 19 L43 26 L34 32 L21 32 Z" fill="#4cc4ff" stroke="#13262e" stroke-width="2" stroke-linejoin="round"/>
+    <!-- Shell top highlight -->
+    <path d="M25 18 L38 19 L36 22.5 L23 22.5 Z" fill="#b8ebff" stroke="#13262e" stroke-width="1.8" stroke-linejoin="round"/>
+    <!-- Shell seams -->
+    <path d="M21 32 L14 41 M34 32 L42 45 M21 32 L24 44 M34 32 L33 45 M43 26 L48 37" fill="none" stroke="#13262e" stroke-width="1.9" stroke-linecap="round"/>
+    <!-- Back-right leg -->
+    <path d="M34 43 L34 49 C34 51 42 51 43 48 L43 42 Z" fill="#1ea84f" stroke="#13262e" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M36 49 L36 47 M39 49.5 L39 47 M41.5 49 L41.5 47" stroke="#f8fafc" stroke-width="1.6" stroke-linecap="round"/>
+    <!-- Front-left leg -->
+    <path d="M17 40 C16 45 17 50 20 51 L27 51 C29 50 30 45 28 41 C25 37 19 37 17 40 Z" fill="#22c55e" stroke="#13262e" stroke-width="2.3" stroke-linejoin="round"/>
+    <path d="M20 50 L20 47.8 M23 50.5 L23 47.8 M26 50 L26 47.8" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round"/>
+    <!-- Upright neck & head -->
+    <path d="M33 44 C31 39 34 33 35 26 C35 20 37 12 43.5 11 C50 10 55 15 55 21 C55 26 51 29 47 30 C47 36 46 43 41.5 45.5 C38 47.5 34 46.5 33 44 Z" fill="#22c55e" stroke="#13262e" stroke-width="2.4" stroke-linejoin="round"/>
+    <!-- Eyes & smile -->
+    <circle cx="44" cy="20.5" r="1.8" fill="#13262e"/>
+    <circle cx="51" cy="20.5" r="1.8" fill="#13262e"/>
+    <path d="M45 24 Q46.5 26 48 24 Q49.5 26 51 24" fill="none" stroke="#13262e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>
