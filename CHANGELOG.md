@@ -4,6 +4,8 @@
 
 - Rewrite README around the core loop — list, filter, clean up — with
   screenshots (browser-wrapped hero shot, collapsed detail shots).
+- Add `LICENSE-MIT` and `LICENSE-APACHE` (dual MIT OR Apache-2.0, as
+  already declared in `Cargo.toml`).
 
 ## 2.0.0 — 2026-12-21
 

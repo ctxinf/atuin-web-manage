@@ -109,5 +109,5 @@ Homebrew tap (needs the `HOMEBREW_TAP_TOKEN` repo secret).
 
 ## License
 
-MIT OR Apache-2.0. Search behavior is adapted from atuin, covered by
-[its MIT license](licenses/Atuin-MIT.txt).
+[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE). Search behavior is
+adapted from atuin, covered by [its MIT license](licenses/Atuin-MIT.txt).
