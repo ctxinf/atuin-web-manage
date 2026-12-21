@@ -23,7 +23,9 @@ import {
   Group,
   stored,
   Menu,
-  TimePicker,
+  FilterAddMenu,
+  FilterPill,
+  CellFilterMenu,
   Columns,
   defaults,
   Pages,
@@ -50,10 +52,7 @@ const initial = {
   filter: "global",
   context: "",
   mode: "fuzzy",
-  multiline: false,
-  all: false,
-  length: 0,
-  time: { label: "All time" },
+  filters: [],
 };
 
 const format = (n) => (n == null ? "—" : n.toLocaleString("en-US"));
@@ -77,6 +76,19 @@ function formatTs(ns) {
   return `${d.toLocaleDateString("sv-SE")} ${d.toTimeString().slice(0, 8)}`;
 }
 
+function formatDuration(v) {
+  if (v == null || v < 0) return "—";
+  return v < 1e9 ? Math.round(v / 1e6) + " ms" : (v / 1e9).toFixed(2) + " s";
+}
+
+function formatCellPlain(row, key) {
+  let v = row[key];
+  if (v == null || v === "") return "";
+  if (key === "timestamp") return formatTs(v);
+  if (key === "duration") return formatDuration(v);
+  return String(v);
+}
+
 function cell(row, key) {
   let v = row[key];
   if (v == null || v === "") return "—";
@@ -90,11 +102,7 @@ function cell(row, key) {
     );
   }
   if (key === "duration") {
-    return v < 0
-      ? "—"
-      : v < 1e9
-        ? Math.round(v / 1e6) + " ms"
-        : (v / 1e9).toFixed(2) + " s";
+    return formatDuration(v);
   }
   if (key === "exit") {
     return <span className={v ? "badge-err" : "badge-ok"}>{v}</span>;
@@ -351,6 +359,7 @@ function DedupeModal({ preview, error, busy, close, confirm }) {
 function App() {
   const [theme, setTheme] = stored("theme", "system");
   const [visible, setVisible] = stored("columns", defaults);
+  const [colWidths, setColWidths] = stored("col_widths", {});
   const [size, resize] = stored("size", 50);
   const [multilineRender, setMultilineRender] = stored("ui_multiline_render", true);
   const [fixedScroll, setFixedScroll] = stored("ui_fixed_scroll", false);
@@ -361,7 +370,7 @@ function App() {
   const [contexts, setContexts] = useState([]);
   const [page, go] = useState(1);
   const [rev, reload] = useState(0);
-  const [data, show] = useState({ rows: [], total: 0 });
+  const [data, show] = useState({ rows: [], total: 0, elapsed_ms: null });
   const [stats, setStats] = useState(null);
   const [selected, select] = useState([]);
   const [error, fail] = useState("");
@@ -371,11 +380,13 @@ function App() {
   const [statusOpen, setStatusOpen] = useState(false);
   const [dedupePreview, setDedupePreview] = useState(null);
   const [dedupeError, setDedupeError] = useState("");
+  const [cellMenu, setCellMenu] = useState(null);
   const [notice, tell] = useState("");
 
   const search = useRef();
   const table = useRef();
   const anchor = useRef(null);
+  const nextFilterId = useRef(1);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -399,8 +410,64 @@ function App() {
   }, [editor, statusOpen, dedupePreview]);
 
   function change(part) {
-    set({ ...f, ...part });
+    set((old) => ({ ...old, ...part }));
     go(1);
+  }
+
+  function addFilter(rule) {
+    set((old) => {
+      const exists = old.filters.some(
+        (x) =>
+          x.field === rule.field &&
+          x.op === rule.op &&
+          x.value === rule.value,
+      );
+      if (exists) return old;
+      return {
+        ...old,
+        filters: [...old.filters, { ...rule, id: nextFilterId.current++ }],
+      };
+    });
+    go(1);
+  }
+
+  function updateFilter(id, updated) {
+    set((old) => ({
+      ...old,
+      filters: old.filters.map((x) => (x.id === id ? { ...updated, id } : x)),
+    }));
+    go(1);
+  }
+
+  function removeFilter(id) {
+    set((old) => ({
+      ...old,
+      filters: old.filters.filter((x) => x.id !== id),
+    }));
+    go(1);
+  }
+
+  function startResize(e, colName) {
+    e.preventDefault();
+    e.stopPropagation();
+    const th = e.currentTarget.parentElement;
+    const startX = e.clientX;
+    const startWidth = th.getBoundingClientRect().width;
+    document.body.classList.add("resizing-col");
+
+    function onMove(ev) {
+      const next = Math.max(60, Math.round(startWidth + (ev.clientX - startX)));
+      setColWidths((old) => ({ ...old, [colName]: next }));
+    }
+
+    function onUp() {
+      document.body.classList.remove("resizing-col");
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    }
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
   }
 
   function refresh() {
@@ -445,13 +512,11 @@ function App() {
     select([]);
     anchor.current = null;
     const timer = setTimeout(async () => {
-      let { length, time, ...params } = f;
-      if (length) params.min_length = length;
-      if (time.hours)
-        params.after = Date.now() - time.hours * 3600000 + "000000";
-      if (time.from) {
-        params.after = Date.parse(time.from) + "000000";
-        params.before = Date.parse(time.to) + "000000";
+      let { filters, ...params } = f;
+      if (filters.length) {
+        params.filters = JSON.stringify(
+          filters.map(({ field, op, value }) => ({ field, op, value })),
+        );
       }
       try {
         let result = await api(
@@ -471,7 +536,7 @@ function App() {
       } catch (e) {
         if (!controller.signal.aborted) {
           fail(e.message);
-          show({ rows: [], total: 0 });
+          show({ rows: [], total: 0, elapsed_ms: null });
         }
       } finally {
         if (!controller.signal.aborted) wait(false);
@@ -718,51 +783,19 @@ function App() {
           )}
 
           <div className="tui-filters-row">
-            <TimePicker value={f.time} change={(time) => change({ time })} />
-
-            <label className="tui-check">
-              <input
-                type="checkbox"
-                checked={f.multiline}
-                onChange={() => change({ multiline: !f.multiline })}
-              />
-              <span>multiline</span>
-            </label>
-
-            <label
-              className="tui-check"
-              title="Include agents and duplicate commands without the 200-result limit"
-            >
-              <input
-                type="checkbox"
-                checked={f.all}
-                onChange={() => change({ all: !f.all })}
-              />
-              <span>all records</span>
-            </label>
-
-            <label className="tui-length">
-              <span className="tui-tabs-label">len &gt;</span>
-              <input
-                aria-label="Command length"
-                type="range"
-                min="0"
-                max="10000"
-                step="50"
-                value={f.length}
-                onChange={(e) => change({ length: +e.target.value })}
-              />
-              <input
-                aria-label="Minimum length exclusive"
-                type="number"
-                min="0"
-                value={f.length || ""}
-                placeholder="0"
-                onChange={(e) =>
-                  change({ length: Math.max(0, Math.floor(+e.target.value)) })
-                }
-              />
-            </label>
+            <span className="filter-label">filter:</span>
+            <div className="filter-pills">
+              {f.filters.map((rule) => (
+                <FilterPill
+                  key={rule.id}
+                  rule={rule}
+                  columns={names}
+                  onUpdate={updateFilter}
+                  onRemove={removeFilter}
+                />
+              ))}
+              <FilterAddMenu columns={names} onAdd={addFilter} />
+            </div>
 
             <div className="spacer" />
 
@@ -790,7 +823,14 @@ function App() {
         <div className="tools">
           <div className="tools-title">
             <h2>RECORDS</h2>
-            <span className="count-tag">[{format(total)}]</span>
+            <span className="count-tag">{format(total)}</span>
+            {data.elapsed_ms != null && (
+              <span className="time-tag" title="Query execution time">
+                {data.elapsed_ms < 10
+                  ? `${data.elapsed_ms.toFixed(1)} ms`
+                  : `${Math.round(data.elapsed_ms)} ms`}
+              </span>
+            )}
             {selected.length > 0 && (
               <span className="sel-tag">{selected.length} SELECTED</span>
             )}
@@ -810,7 +850,10 @@ function App() {
             names={names}
             visible={visible}
             set={setVisible}
-            reset={() => setVisible(defaults)}
+            reset={() => {
+              setVisible(defaults);
+              setColWidths({});
+            }}
           />
           <button
             type="button"
@@ -824,7 +867,20 @@ function App() {
           <Menu label={<Ellipsis aria-label="More options" />} hideCaret>
             {() => (
               <div className="more-menu">
-                <div className="popup-title">DISPLAY</div>
+                <div className="line popup-head">
+                  <span className="popup-title">DISPLAY</span>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => {
+                      setMultilineRender(true);
+                      setFixedScroll(false);
+                      setConstrainedWidth(false);
+                    }}
+                  >
+                    RESET
+                  </button>
+                </div>
                 <SwitchRow
                   icon={<WrapText />}
                   label="Multiline render"
@@ -867,6 +923,15 @@ function App() {
           aria-busy={loading}
         >
           <table>
+            <colgroup>
+              <col className="sel-col" style={{ width: 36 }} />
+              {visible.map((n) => (
+                <col
+                  key={n}
+                  style={colWidths[n] ? { width: `${colWidths[n]}px` } : undefined}
+                />
+              ))}
+            </colgroup>
             <thead>
               <tr>
                 <th className="sel-col">
@@ -885,11 +950,24 @@ function App() {
                     }
                   />
                 </th>
-                {visible.map((n) => (
-                  <th key={n} className={"col-" + n}>
-                    {n}
-                  </th>
-                ))}
+                {visible.map((n) => {
+                  const w = colWidths[n];
+                  const colStyle = w
+                    ? { width: w, minWidth: w, maxWidth: w }
+                    : undefined;
+                  return (
+                    <th key={n} className={"col-" + n} style={colStyle}>
+                      <span className="th-label">{n}</span>
+                      <span
+                        className="col-resizer"
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={`Resize ${n} column`}
+                        onPointerDown={(e) => startResize(e, n)}
+                      />
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
@@ -907,11 +985,48 @@ function App() {
                       readOnly
                     />
                   </td>
-                  {visible.map((n) => (
-                    <td key={n} className={n} title={String(r[n] ?? "")}>
-                      {cell(r, n)}
-                    </td>
-                  ))}
+                  {visible.map((n) => {
+                    const w = colWidths[n];
+                    const colStyle = w
+                      ? { width: w, minWidth: w, maxWidth: w }
+                      : undefined;
+                    const isMenuActive =
+                      cellMenu?.rowId === r.id && cellMenu?.col === n;
+                    return (
+                      <td
+                        key={n}
+                        className={n + (w ? " col-resized" : "")}
+                        style={colStyle}
+                        title={String(r[n] ?? "")}
+                      >
+                        <div className="cell-wrap">
+                          <span className="cell-val">{cell(r, n)}</span>
+                          <button
+                            type="button"
+                            className={"cell-more" + (isMenuActive ? " active" : "")}
+                            aria-label={`Filter by ${n}`}
+                            title={`Filter by ${n}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isMenuActive) {
+                                setCellMenu(null);
+                              } else {
+                                setCellMenu({
+                                  rowId: r.id,
+                                  col: n,
+                                  rawValue: r[n],
+                                  displayValue: formatCellPlain(r, n),
+                                  rect: e.currentTarget.getBoundingClientRect(),
+                                });
+                              }
+                            }}
+                          >
+                            <Ellipsis />
+                          </button>
+                        </div>
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>
@@ -934,7 +1049,6 @@ function App() {
           <span className="range-info">
             {total ? (page - 1) * size + 1 : 0}–{(page - 1) * size + rows.length}{" "}
             OF {format(total)}
-            {f.all ? "" : " // ATUIN TOP 200"}
           </span>
           <Pages
             {...{ page, last, size, go }}
@@ -988,6 +1102,12 @@ function App() {
             }}
           />
         )}
+
+        <CellFilterMenu
+          menu={cellMenu}
+          onAdd={addFilter}
+          onClose={() => setCellMenu(null)}
+        />
 
         {notice && <output>{notice}</output>}
       </main>

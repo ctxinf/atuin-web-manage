@@ -42,7 +42,134 @@ fn session_start(id: &str) -> Option<i64> {
         .checked_mul(1_000_000)
 }
 
-pub fn query(q: &crate::ListQuery, relevance: bool, has_author: bool) -> String {
+fn escape_like(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn sql_cmp_op(op: &str) -> Option<&'static str> {
+    match op {
+        "eq" => Some("="),
+        "neq" => Some("!="),
+        "gt" => Some(">"),
+        "gte" => Some(">="),
+        "lt" => Some("<"),
+        "lte" => Some("<="),
+        _ => None,
+    }
+}
+
+fn quote_ident(col: &str) -> String {
+    format!("\"{}\"", col.replace('"', "\"\""))
+}
+
+fn apply_filter_rule(
+    sql: &mut SqlBuilder,
+    rule: &crate::FilterRule,
+    valid_columns: &[String],
+) {
+    match rule.field.as_str() {
+        "multiline" => match rule.value.as_str() {
+            "true" | "1" | "" => {
+                sql.and_where("instr(command, char(10)) > 0");
+            }
+            "false" | "0" => {
+                sql.and_where("instr(command, char(10)) = 0");
+            }
+            _ => {}
+        },
+        "time_last" => {
+            if let Ok(secs) = rule.value.parse::<i64>() {
+                if secs > 0 {
+                    let now_ns = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos() as i64)
+                        .unwrap_or(0);
+                    let cutoff = now_ns.saturating_sub(secs.saturating_mul(1_000_000_000));
+                    sql.and_where(format!("timestamp >= {cutoff}"));
+                }
+            }
+        }
+        "length" => {
+            if let (Some(op), Ok(n)) = (sql_cmp_op(&rule.op), rule.value.parse::<i64>()) {
+                sql.and_where(format!("length(command) {op} {n}"));
+            }
+        }
+        field => {
+            if !valid_columns.iter().any(|c| c == field) {
+                return;
+            }
+            let col = quote_ident(field);
+            let is_numeric_col = matches!(field, "timestamp" | "duration" | "exit" | "deleted_at");
+            match rule.op.as_str() {
+                "is_null" => {
+                    if is_numeric_col {
+                        sql.and_where(format!("{col} IS NULL"));
+                    } else {
+                        sql.and_where(format!("({col} IS NULL OR {col} = '')"));
+                    }
+                }
+                "is_not_null" => {
+                    if is_numeric_col {
+                        sql.and_where(format!("{col} IS NOT NULL"));
+                    } else {
+                        sql.and_where(format!("({col} IS NOT NULL AND {col} != '')"));
+                    }
+                }
+                "contains" => {
+                    let pattern = format!("%{}%", escape_like(&rule.value));
+                    sql.and_where(format!("{col} LIKE {} ESCAPE '\\'", quote(pattern)));
+                }
+                "not_contains" => {
+                    let pattern = format!("%{}%", escape_like(&rule.value));
+                    sql.and_where(format!(
+                        "({col} IS NULL OR {col} NOT LIKE {} ESCAPE '\\')",
+                        quote(pattern)
+                    ));
+                }
+                "prefix" => {
+                    let pattern = format!("{}%", escape_like(&rule.value));
+                    sql.and_where(format!("{col} LIKE {} ESCAPE '\\'", quote(pattern)));
+                }
+                op => {
+                    let Some(sql_op) = sql_cmp_op(op) else {
+                        return;
+                    };
+                    if is_numeric_col {
+                        if let Ok(n) = rule.value.parse::<i64>() {
+                            if op == "neq" {
+                                sql.and_where(format!("({col} IS NULL OR {col} != {n})"));
+                            } else {
+                                sql.and_where(format!("{col} {sql_op} {n}"));
+                            }
+                        }
+                    } else if op == "neq" {
+                        sql.and_where(format!(
+                            "({col} IS NULL OR {col} != {})",
+                            quote(&rule.value)
+                        ));
+                    } else {
+                        sql.and_where(format!("{col} {sql_op} {}", quote(&rule.value)));
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn query(
+    q: &crate::ListQuery,
+    relevance: bool,
+    has_author: bool,
+    filters: &[crate::FilterRule],
+    valid_columns: &[String],
+) -> String {
     use crate::{FilterMode, SearchMode};
     let query = &q.q;
     let mut sql = SqlBuilder::select_from("history");
@@ -145,6 +272,9 @@ pub fn query(q: &crate::ListQuery, relevance: bool, has_author: bool) -> String 
     if q.multiline {
         sql.and_where("instr(command, char(10)) > 0");
     }
+    for rule in filters {
+        apply_filter_rule(&mut sql, rule, valid_columns);
+    }
     sql.sql().expect("valid static SQL structure")
 }
 
@@ -210,7 +340,7 @@ mod tests {
             ..Default::default()
         };
         let ids = |q: &ListQuery| {
-            conn.prepare(&query(q, true, true))
+            conn.prepare(&query(q, true, true, &[], &[]))
                 .unwrap()
                 .query_map([], crate::row_to_history)
                 .unwrap()
@@ -263,6 +393,8 @@ mod tests {
                 },
                 true,
                 true,
+                &[],
+                &[],
             ))
             .unwrap()
             .query_map([], crate::row_to_history)
@@ -399,6 +531,8 @@ mod tests {
                 },
                 true,
                 true,
+                &[],
+                &[],
             ))
             .unwrap();
         let mut rows = stmt
@@ -410,6 +544,99 @@ mod tests {
         assert_eq!(
             rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
             ["2", "1", "3"]
+        );
+    }
+
+    #[test]
+    fn structured_filter_rules_apply_sql_safely() {
+        let conn = database();
+        conn.execute(
+            "INSERT INTO history(id,timestamp,duration,exit,command,cwd) VALUES (?,?,?,?,?,?)",
+            params!["1", 100, 50, 0, "echo hi", "/home/u1"],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO history(id,timestamp,duration,exit,command,cwd) VALUES (?,?,?,?,?,?)",
+            params!["2", 200, 500, 1, "echo line1\nline2", "/home/u1/code"],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO history(id,timestamp,duration,exit,command,cwd) VALUES (?,?,?,?,?,?)",
+            params!["3", 300, 1500, 2, "git status", "/tmp/work"],
+        )
+        .unwrap();
+        let valid_cols: Vec<String> = [
+            "id",
+            "timestamp",
+            "duration",
+            "exit",
+            "command",
+            "cwd",
+            "hostname",
+            "author",
+            "deleted_at",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+
+        let run = |rules: Vec<crate::FilterRule>| -> Vec<String> {
+            let sql = query(&ListQuery::default(), false, true, &rules, &valid_cols);
+            conn.prepare(&sql)
+                .unwrap()
+                .query_map([], crate::row_to_history)
+                .unwrap()
+                .map(|r| r.unwrap().id)
+                .collect()
+        };
+
+        assert_eq!(
+            run(vec![crate::FilterRule {
+                field: "multiline".into(),
+                op: "is".into(),
+                value: "true".into(),
+            }]),
+            vec!["2"]
+        );
+        assert_eq!(
+            run(vec![
+                crate::FilterRule {
+                    field: "exit".into(),
+                    op: "gte".into(),
+                    value: "1".into(),
+                },
+                crate::FilterRule {
+                    field: "cwd".into(),
+                    op: "prefix".into(),
+                    value: "/home/u1".into(),
+                },
+            ]),
+            vec!["2"]
+        );
+        assert_eq!(
+            run(vec![
+                crate::FilterRule {
+                    field: "length".into(),
+                    op: "gte".into(),
+                    value: "10".into(),
+                },
+                crate::FilterRule {
+                    field: "timestamp".into(),
+                    op: "lte".into(),
+                    value: "250".into(),
+                },
+            ]),
+            vec!["2"]
+        );
+        // Unknown / injected field name is ignored safely.
+        assert_eq!(
+            run(vec![crate::FilterRule {
+                field: "1=1; DROP TABLE history; --".into(),
+                op: "eq".into(),
+                value: "x".into(),
+            }])
+            .len(),
+            3
         );
     }
 }

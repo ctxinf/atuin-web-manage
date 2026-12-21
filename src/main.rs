@@ -52,8 +52,8 @@ struct HistoryRow {
 #[derive(Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum SortOrder {
-    Time,
     #[default]
+    Time,
     Relevance,
 }
 
@@ -98,10 +98,18 @@ struct ListQuery {
     #[serde(default)]
     context: String,
     #[serde(default)]
-    all: bool,
+    filters: Option<String>,
     after: Option<i64>,
     before: Option<i64>,
     min_length: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FilterRule {
+    pub field: String,
+    pub op: String,
+    #[serde(default)]
+    pub value: String,
 }
 fn default_limit() -> i64 {
     50
@@ -110,6 +118,7 @@ fn default_limit() -> i64 {
 #[derive(Debug, Serialize)]
 struct ListResp {
     total: i64,
+    elapsed_ms: f64,
     rows: Vec<HistoryRow>,
 }
 
@@ -221,18 +230,32 @@ async fn list_history(
     State(state): State<AppState>,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<ListResp>, (StatusCode, String)> {
+    let started = std::time::Instant::now();
     let limit = q.limit.clamp(1, 500);
     let offset = q.offset.max(0);
+    let parsed_filters: Vec<FilterRule> = match q.filters.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => serde_json::from_str(raw)
+            .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid filters: {e}")))?,
+        _ => Vec::new(),
+    };
     if q.mode != SearchMode::Prefix && !search::valid_regexes(&q.q) {
         return Ok(Json(ListResp {
             total: 0,
+            elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
             rows: Vec::new(),
         }));
     }
     let conn = state.conn.lock().unwrap();
-    let has_author = conn.prepare("SELECT author FROM history LIMIT 0").is_ok();
-    let relevance = !q.all && q.sort == SortOrder::Relevance;
-    let sql = search::query(&q, relevance, has_author);
+    let valid_columns: Vec<String> = conn
+        .prepare("SELECT * FROM history LIMIT 0")
+        .map_err(map_err)?
+        .column_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let has_author = valid_columns.iter().any(|c| c == "author");
+    let relevance = q.sort == SortOrder::Relevance;
+    let sql = search::query(&q, relevance, has_author, &parsed_filters, &valid_columns);
     let inner = sql.trim().trim_end_matches(';');
     let (total, rows) = if relevance {
         // Match CLI: newest 200 distinct results first, rank that entire set,
@@ -270,7 +293,11 @@ async fn list_history(
         (total, rows)
     };
 
-    Ok(Json(ListResp { total, rows }))
+    Ok(Json(ListResp {
+        total,
+        elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
+        rows,
+    }))
 }
 
 fn row_to_history(r: &rusqlite::Row) -> rusqlite::Result<HistoryRow> {
