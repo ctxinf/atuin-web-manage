@@ -1,0 +1,878 @@
+import { createRoot } from "react-dom/client";
+import { useState, useEffect, useRef } from "react";
+import {
+  Monitor,
+  Sun,
+  Moon,
+  Trash2,
+  RefreshCw,
+  Ellipsis,
+  X,
+  Search,
+  Pencil,
+  WrapText,
+  ArrowUpDown,
+  MoveHorizontal,
+  Database,
+  CircleHelp,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
+import {
+  Group,
+  stored,
+  Menu,
+  TimePicker,
+  Columns,
+  defaults,
+  Pages,
+  TurtleMark,
+  SwitchRow,
+} from "./controls";
+
+async function api(path, options) {
+  const response = await fetch("/api/" + path, options);
+  if (!response.ok) throw Error(await response.text());
+  return response.json();
+}
+
+const fields = {
+  host: "hostname",
+  session: "session",
+  "session-preload": "session",
+  directory: "cwd",
+  workspace: "cwd",
+};
+
+const initial = {
+  q: "",
+  filter: "global",
+  context: "",
+  mode: "fuzzy",
+  multiline: false,
+  all: false,
+  length: 0,
+  time: { label: "All time" },
+};
+
+const format = (n) => (n == null ? "—" : n.toLocaleString("en-US"));
+
+function formatBytes(bytes) {
+  if (bytes == null) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = bytes / 1024;
+  let u = 0;
+  while (v >= 1024 && u < units.length - 1) {
+    v /= 1024;
+    u++;
+  }
+  return `${v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)} ${units[u]}`;
+}
+
+function formatTs(ns) {
+  if (ns == null) return "—";
+  const d = new Date(ns / 1e6);
+  return `${d.toLocaleDateString("sv-SE")} ${d.toTimeString().slice(0, 8)}`;
+}
+
+function cell(row, key) {
+  let v = row[key];
+  if (v == null || v === "") return "—";
+  if (key === "timestamp") {
+    let date = new Date(v / 1e6);
+    return (
+      <span className="ts-val">
+        <span className="ts-date">{date.toLocaleDateString("sv-SE")}</span>{" "}
+        <span className="ts-time">{date.toTimeString().slice(0, 8)}</span>
+      </span>
+    );
+  }
+  if (key === "duration") {
+    return v < 0
+      ? "—"
+      : v < 1e9
+        ? Math.round(v / 1e6) + " ms"
+        : (v / 1e9).toFixed(2) + " s";
+  }
+  if (key === "exit") {
+    return <span className={v ? "badge-err" : "badge-ok"}>{v}</span>;
+  }
+  return String(v);
+}
+
+function Editor({ row, close, save, busy }) {
+  let dialog = useRef();
+  useEffect(() => {
+    dialog.current.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      onCancel={close}
+      onClick={(e) => {
+        if (e.target === dialog.current) close();
+      }}
+    >
+      <form
+        className="modal-body"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save(e.target.elements.command.value);
+        }}
+      >
+        <div className="modal-head">
+          <span>// EDIT HISTORY RECORD</span>
+          <button type="button" onClick={close} aria-label="Close">
+            <X />
+          </button>
+        </div>
+        <textarea name="command" required defaultValue={row.command} />
+        <dl className="kv-grid">
+          {Object.entries(row)
+            .filter(([n]) => n !== "command")
+            .map(([n, v]) => (
+              <div key={n}>
+                <dt>{n}</dt>
+                <dd>{n === "timestamp" ? formatTs(v) : (v ?? "—")}</dd>
+              </div>
+            ))}
+        </dl>
+        <div className="modal-foot">
+          <button type="button" onClick={close}>
+            CANCEL
+          </button>
+          <button type="submit" disabled={busy} className="primary">
+            SAVE CHANGES
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+function StatusModal({ stats, close, onRefresh, loading }) {
+  let dialog = useRef();
+  useEffect(() => {
+    dialog.current.showModal();
+  }, []);
+  const dupes = stats ? Math.max(0, stats.total - stats.distinct_commands) : 0;
+  return (
+    <dialog
+      ref={dialog}
+      className="status-dialog"
+      onCancel={close}
+      onClick={(e) => {
+        if (e.target === dialog.current) close();
+      }}
+    >
+      <div className="modal-body">
+        <div className="modal-head">
+          <span className="modal-title-row">
+            <Database />
+            <span>SYSTEM // DATABASE STATUS</span>
+          </span>
+          <button type="button" onClick={close} aria-label="Close">
+            <X />
+          </button>
+        </div>
+        {stats ? (
+          <dl className="kv-grid status-kv">
+            <div>
+              <dt>DB LOCATION</dt>
+              <dd className="mono-path">{stats.db_path || "—"}</dd>
+            </div>
+            <div>
+              <dt>DB FILE SIZE</dt>
+              <dd>
+                {formatBytes(stats.db_size_bytes)}{" "}
+                <span className="dim">({format(stats.db_size_bytes)} B)</span>
+                {stats.wal_size_bytes > 0 && (
+                  <span className="dim">
+                    {" "}
+                    + WAL {formatBytes(stats.wal_size_bytes)}
+                  </span>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>ACTIVE RECORDS</dt>
+              <dd>{format(stats.total)}</dd>
+            </div>
+            <div>
+              <dt>UNIQUE COMMANDS</dt>
+              <dd>{format(stats.distinct_commands)}</dd>
+            </div>
+            <div>
+              <dt>DUPLICATES</dt>
+              <dd>{format(dupes)}</dd>
+            </div>
+            <div>
+              <dt>SOFT-DELETED</dt>
+              <dd>{format(stats.deleted)}</dd>
+            </div>
+            <div>
+              <dt>TIME SPAN</dt>
+              <dd>
+                {formatTs(stats.oldest_ts)} <span className="dim">-&gt;</span>{" "}
+                {formatTs(stats.newest_ts)}
+              </dd>
+            </div>
+            <div>
+              <dt>SQLITE ENGINE</dt>
+              <dd>
+                v{stats.sqlite_version}{" "}
+                <span className="dim">
+                  (journal: {stats.journal_mode?.toUpperCase()})
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt>SCHEMA COLUMNS</dt>
+              <dd>
+                {stats.columns?.length ?? 0}{" "}
+                <span className="dim">[{stats.columns?.join(", ")}]</span>
+              </dd>
+            </div>
+          </dl>
+        ) : (
+          <div className="empty">LOADING TELEMETRY…</div>
+        )}
+        <div className="modal-foot">
+          <button type="button" disabled={loading} onClick={onRefresh}>
+            <RefreshCw />
+            REFRESH
+          </button>
+          <button type="button" className="primary" onClick={close}>
+            CLOSE
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+function App() {
+  const [theme, setTheme] = stored("theme", "system");
+  const [visible, setVisible] = stored("columns", defaults);
+  const [size, resize] = stored("size", 50);
+  const [multilineRender, setMultilineRender] = stored("ui_multiline_render", true);
+  const [fixedScroll, setFixedScroll] = stored("ui_fixed_scroll", false);
+  const [constrainedWidth, setConstrainedWidth] = stored("ui_constrained_width", false);
+  const [modesOpen, setModesOpen] = stored("ui_modes_open", true);
+
+  const [f, set] = useState(initial);
+  const [contexts, setContexts] = useState([]);
+  const [page, go] = useState(1);
+  const [rev, reload] = useState(0);
+  const [data, show] = useState({ rows: [], total: 0 });
+  const [stats, setStats] = useState(null);
+  const [selected, select] = useState([]);
+  const [error, fail] = useState("");
+  const [busy, lock] = useState(false);
+  const [loading, wait] = useState(true);
+  const [editor, edit] = useState(null);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [notice, tell] = useState("");
+
+  const search = useRef();
+  const table = useRef();
+  const anchor = useRef(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    function focus(e) {
+      if (
+        e.key === "/" &&
+        !["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) &&
+        !editor &&
+        !statusOpen
+      ) {
+        e.preventDefault();
+        search.current.focus();
+      }
+    }
+    document.addEventListener("keydown", focus);
+    return () => document.removeEventListener("keydown", focus);
+  }, [editor, statusOpen]);
+
+  function change(part) {
+    set({ ...f, ...part });
+    go(1);
+  }
+
+  function refresh() {
+    reload((n) => n + 1);
+  }
+
+  useEffect(() => {
+    let active = true;
+    api("stats")
+      .then((s) => {
+        if (active) setStats(s);
+      })
+      .catch((e) => fail(e.message));
+    return () => {
+      active = false;
+    };
+  }, [rev]);
+
+  useEffect(() => {
+    setContexts([]);
+    if (!fields[f.filter]) return;
+    let active = true;
+    api("contexts/" + fields[f.filter])
+      .then((values) => {
+        if (active) {
+          setContexts(values);
+          set((old) => ({ ...old, context: old.context || values[0] || "" }));
+        }
+      })
+      .catch((e) => {
+        if (active) fail(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [f.filter]);
+
+  useEffect(() => {
+    let controller = new AbortController();
+    wait(true);
+    fail("");
+    select([]);
+    anchor.current = null;
+    const timer = setTimeout(async () => {
+      let { length, time, ...params } = f;
+      if (length) params.min_length = length;
+      if (time.hours)
+        params.after = Date.now() - time.hours * 3600000 + "000000";
+      if (time.from) {
+        params.after = Date.parse(time.from) + "000000";
+        params.before = Date.parse(time.to) + "000000";
+      }
+      try {
+        let result = await api(
+          "history?" +
+            new URLSearchParams({
+              ...params,
+              limit: size,
+              offset: (page - 1) * size,
+            }),
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        let last = Math.max(1, Math.ceil(result.total / size));
+        if (page > last) go(last);
+        show(result);
+        if (fixedScroll && table.current) table.current.scrollTop = 0;
+      } catch (e) {
+        if (!controller.signal.aborted) {
+          fail(e.message);
+          show({ rows: [], total: 0 });
+        }
+      } finally {
+        if (!controller.signal.aborted) wait(false);
+      }
+    }, 180);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [f, size, page, rev]);
+
+  useEffect(() => {
+    if (!notice) return;
+    let t = setTimeout(() => tell(""), 3500);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  async function mutate(path, body) {
+    lock(true);
+    try {
+      if (path === "dedupe") {
+        let { duplicates, total } = await api("dedupe/preview");
+        if (!duplicates) return tell("NO DUPLICATES FOUND");
+        if (
+          !confirm(
+            "Permanently delete " +
+              duplicates +
+              " duplicates across ALL " +
+              total +
+              " records, regardless of filters? Keeps the newest copy of each command.",
+          )
+        )
+          return;
+      }
+      if (
+        path === "delete" &&
+        !confirm("Permanently delete " + selected.length + " selected records?")
+      )
+        return;
+      let result = await api(path, {
+        method: path.startsWith("edit/") ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      tell(result.affected + " RECORDS CHANGED");
+      edit(null);
+      refresh();
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      lock(false);
+    }
+  }
+
+  const { rows, total } = data;
+  const last = Math.max(1, Math.ceil(total / size));
+  const names = [
+    ...new Set([
+      ...defaults,
+      ...(stats?.columns ?? Object.keys(rows[0] ?? {})),
+      ...visible,
+    ]),
+  ];
+
+  function toggle(i, range) {
+    if (loading || busy) return;
+    let ids =
+      range && anchor.current !== null
+        ? rows
+            .slice(Math.min(i, anchor.current), Math.max(i, anchor.current) + 1)
+            .map((r) => r.id)
+        : [rows[i].id];
+    anchor.current = i;
+    select(
+      selected.includes(rows[i].id)
+        ? selected.filter((id) => !ids.includes(id))
+        : [...new Set([...selected, ...ids])],
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      <main className={constrainedWidth ? "constrained" : "full-width"}>
+        <header className="top-header">
+          <div className="brand">
+            <TurtleMark />
+            <span className="brand-name">atuin-web-manage</span>
+          </div>
+          <div className="spacer" />
+          <button
+            type="button"
+            className="status-btn"
+            onClick={() => setStatusOpen(true)}
+            title="Show database path, count, and size"
+          >
+            <i className="led" />
+            <span>status</span>
+          </button>
+          <Group
+            label="Theme"
+            className="theme-group"
+            choices={{
+              system: <Monitor />,
+              light: <Sun />,
+              dark: <Moon />,
+            }}
+            value={theme}
+            onChange={setTheme}
+          />
+        </header>
+
+        <section className="query-panel" aria-label="Query and filters">
+          <div className="tui-query-row">
+            <div className="tui-prompt-wrap">
+              <span className="tui-prompt" aria-hidden="true">
+                ›
+              </span>
+              <input
+                aria-label="Search commands"
+                ref={search}
+                placeholder="search command history..."
+                autoFocus
+                spellCheck={false}
+                value={f.q}
+                onChange={(e) => change({ q: e.target.value })}
+              />
+              {f.q && (
+                <button
+                  type="button"
+                  className="tui-clear"
+                  aria-label="Clear query"
+                  onClick={() => change({ q: "" })}
+                >
+                  <X />
+                </button>
+              )}
+            </div>
+
+            <div className="tui-modes-wrap">
+              <button
+                type="button"
+                className="modes-toggle"
+                aria-expanded={modesOpen}
+                aria-label={modesOpen ? "Collapse mode controls" : "Expand mode controls"}
+                title={modesOpen ? "Collapse modes" : "Expand modes"}
+                onClick={() => setModesOpen(!modesOpen)}
+              >
+                {modesOpen ? <ChevronRight /> : <ChevronLeft />}
+              </button>
+
+              <div className={"tui-modes-drawer" + (modesOpen ? " open" : "")}>
+                <div className="tui-modes-inline">
+                  <a
+                    className="mode-help"
+                    href="https://docs.atuin.sh/latest/guide/advanced-usage/#filter-mode"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Atuin filter-mode & search-mode documentation"
+                    aria-label="Atuin filter mode documentation"
+                  >
+                    <CircleHelp />
+                  </a>
+
+                  <div className="tui-tabs-group">
+                    <span className="mode-label">filter-mode</span>
+                    <Group
+                      label="Filter mode"
+                      className="tui-tabs"
+                      choices={{
+                        global: "global",
+                        host: "host",
+                        session: "session",
+                        directory: "dir",
+                        workspace: "workspace",
+                        "session-preload": "preload",
+                      }}
+                      value={f.filter}
+                      onChange={(filter) => {
+                        if (filter !== f.filter) change({ filter, context: "" });
+                      }}
+                    />
+                  </div>
+
+                  <span className="tui-sep" aria-hidden="true">
+                    |
+                  </span>
+
+                  <div className="tui-tabs-group">
+                    <span className="mode-label">search-mode</span>
+                    <Group
+                      label="Search mode"
+                      className="tui-tabs"
+                      choices={{
+                        fuzzy: "fuzzy",
+                        "full-text": "full-text",
+                        prefix: "prefix",
+                      }}
+                      value={f.mode}
+                      onChange={(mode) => change({ mode })}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {fields[f.filter] && (
+            <label className="tui-context-row">
+              <span className="tui-tabs-label">
+                {f.filter === "workspace"
+                  ? "workspace prefix"
+                  : fields[f.filter]}
+              </span>
+              <input
+                list="contexts"
+                value={f.context}
+                onChange={(e) => change({ context: e.target.value })}
+              />
+              <datalist id="contexts">
+                {contexts.map((v) => (
+                  <option key={v} value={v} />
+                ))}
+              </datalist>
+            </label>
+          )}
+
+          <div className="tui-filters-row">
+            <TimePicker value={f.time} change={(time) => change({ time })} />
+
+            <label className="tui-check">
+              <input
+                type="checkbox"
+                checked={f.multiline}
+                onChange={() => change({ multiline: !f.multiline })}
+              />
+              <span>multiline</span>
+            </label>
+
+            <label
+              className="tui-check"
+              title="Include agents and duplicate commands without the 200-result limit"
+            >
+              <input
+                type="checkbox"
+                checked={f.all}
+                onChange={() => change({ all: !f.all })}
+              />
+              <span>all records</span>
+            </label>
+
+            <label className="tui-length">
+              <span className="tui-tabs-label">len &gt;</span>
+              <input
+                aria-label="Command length"
+                type="range"
+                min="0"
+                max="10000"
+                step="50"
+                value={f.length}
+                onChange={(e) => change({ length: +e.target.value })}
+              />
+              <input
+                aria-label="Minimum length exclusive"
+                type="number"
+                min="0"
+                value={f.length || ""}
+                placeholder="0"
+                onChange={(e) =>
+                  change({ length: Math.max(0, Math.floor(+e.target.value)) })
+                }
+              />
+            </label>
+
+            <div className="spacer" />
+
+            <button
+              type="button"
+              className="tui-reset"
+              onClick={() => change({ ...initial, q: f.q })}
+            >
+              reset
+            </button>
+
+            <button
+              type="button"
+              className="refresh-btn"
+              disabled={busy || loading}
+              onClick={refresh}
+              title="Refresh history and stats"
+            >
+              <RefreshCw className={loading ? "spin" : ""} />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </section>
+
+        <div className="tools">
+          <div className="tools-title">
+            <h2>RECORDS</h2>
+            <span className="count-tag">[{format(total)}]</span>
+            {selected.length > 0 && (
+              <span className="sel-tag">{selected.length} SELECTED</span>
+            )}
+          </div>
+          <div className="spacer" />
+          {selected.length === 1 && (
+            <button
+              type="button"
+              disabled={busy || loading}
+              onClick={() => edit(rows.find((r) => r.id === selected[0]))}
+            >
+              <Pencil />
+              <span>EDIT</span>
+            </button>
+          )}
+          <Columns
+            names={names}
+            visible={visible}
+            set={setVisible}
+            reset={() => setVisible(defaults)}
+          />
+          <button
+            type="button"
+            className="danger"
+            disabled={!selected.length || busy || loading}
+            onClick={() => mutate("delete", { ids: selected })}
+          >
+            <Trash2 />
+            <span>DELETE{selected.length ? ` (${selected.length})` : ""}</span>
+          </button>
+          <Menu label={<Ellipsis aria-label="More options" />} hideCaret>
+            {(close) => (
+              <div className="more-menu">
+                <div className="popup-title">DISPLAY</div>
+                <SwitchRow
+                  icon={<WrapText />}
+                  label="Multiline render"
+                  hint="Render line breaks in commands"
+                  checked={multilineRender}
+                  onChange={setMultilineRender}
+                />
+                <SwitchRow
+                  icon={<ArrowUpDown />}
+                  label="Inner table scroll"
+                  hint="Fixed table height vs page scroll"
+                  checked={fixedScroll}
+                  onChange={setFixedScroll}
+                />
+                <SwitchRow
+                  icon={<MoveHorizontal />}
+                  label="Constrained width"
+                  hint="Center max-width vs full width"
+                  checked={constrainedWidth}
+                  onChange={setConstrainedWidth}
+                />
+                <hr className="menu-sep" />
+                <div className="popup-title">MAINTENANCE</div>
+                <button
+                  type="button"
+                  className="danger full-btn"
+                  disabled={busy}
+                  onClick={() => {
+                    close();
+                    mutate("dedupe");
+                  }}
+                >
+                  REMOVE DUPLICATES…
+                </button>
+              </div>
+            )}
+          </Menu>
+        </div>
+
+        {error && (
+          <p className="error-banner" role="alert">
+            [ERROR] {error}
+          </p>
+        )}
+
+        <div
+          className={
+            "table-wrap" +
+            (fixedScroll ? " fixed-scroll" : " full-height") +
+            (multilineRender ? " multiline-on" : " multiline-off")
+          }
+          ref={table}
+          aria-busy={loading}
+        >
+          <table>
+            <thead>
+              <tr>
+                <th className="sel-col">
+                  <input
+                    type="checkbox"
+                    aria-label="Select page"
+                    ref={(el) => {
+                      if (el)
+                        el.indeterminate =
+                          selected.length > 0 && selected.length < rows.length;
+                    }}
+                    disabled={loading || !rows.length || busy}
+                    checked={!!rows.length && selected.length === rows.length}
+                    onChange={(e) =>
+                      select(e.target.checked ? rows.map((r) => r.id) : [])
+                    }
+                  />
+                </th>
+                {visible.map((n) => (
+                  <th key={n} className={"col-" + n}>
+                    {n}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr
+                  key={r.id}
+                  aria-selected={selected.includes(r.id)}
+                  onClick={(e) => toggle(i, e.shiftKey)}
+                >
+                  <td className="sel-col">
+                    <input
+                      type="checkbox"
+                      aria-label={"Select row " + (i + 1)}
+                      checked={selected.includes(r.id)}
+                      readOnly
+                    />
+                  </td>
+                  {visible.map((n) => (
+                    <td key={n} className={n} title={String(r[n] ?? "")}>
+                      {cell(r, n)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!rows.length && (
+            <div className="empty">
+              <Search />
+              <span>
+                {loading
+                  ? "SCANNING HISTORY…"
+                  : error
+                    ? "QUERY FAILED"
+                    : "NO MATCHING RECORDS"}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <footer className="term-footer">
+          <span className="range-info">
+            {total ? (page - 1) * size + 1 : 0}–{(page - 1) * size + rows.length}{" "}
+            OF {format(total)}
+            {f.all ? "" : " // ATUIN TOP 200"}
+          </span>
+          <Pages
+            {...{ page, last, size, go }}
+            resize={(n) => {
+              resize(n);
+              go(1);
+            }}
+          />
+        </footer>
+
+        <div className="summary">
+          <span>
+            {stats
+              ? `DB: ${format(stats.total)} TOTAL / ${format(stats.distinct_commands)} UNIQUE`
+              : "DB: —"}
+          </span>
+          <span>CLICK ROW TO SELECT · SHIFT+CLICK RANGE · [/] FOCUS SEARCH</span>
+        </div>
+
+        {editor && (
+          <Editor
+            row={editor}
+            close={() => edit(null)}
+            busy={busy}
+            save={(command) =>
+              mutate("edit/" + encodeURIComponent(editor.id), { command })
+            }
+          />
+        )}
+
+        {statusOpen && (
+          <StatusModal
+            stats={stats}
+            loading={loading}
+            onRefresh={refresh}
+            close={() => setStatusOpen(false)}
+          />
+        )}
+
+        {notice && <output>{notice}</output>}
+      </main>
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")).render(<App />);

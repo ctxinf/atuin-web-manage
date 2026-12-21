@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 mod atuin_query;
 mod search;
 
-static INDEX_HTML: &str = include_str!("../dist/index.html");
+static INDEX_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/index.html"));
 
 #[derive(Parser, Debug)]
 #[command(about = "Local web UI to manage atuin shell history")]
@@ -33,6 +33,7 @@ struct Args {
 #[derive(Clone)]
 struct AppState {
     conn: Arc<Mutex<Connection>>,
+    db_path: PathBuf,
 }
 
 #[derive(Debug, Serialize)]
@@ -159,6 +160,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let state = AppState {
         conn: Arc::new(Mutex::new(conn)),
+        db_path: db_path.clone(),
     };
 
     let app = Router::new()
@@ -330,18 +332,45 @@ async fn delete_history(
 
 #[derive(Debug, Serialize)]
 struct StatsResp {
+    db_path: String,
+    db_size_bytes: u64,
+    wal_size_bytes: u64,
+    sqlite_version: String,
+    journal_mode: String,
     columns: Vec<String>,
     total: i64,
+    deleted: i64,
     distinct_commands: i64,
     oldest_ts: Option<i64>,
     newest_ts: Option<i64>,
 }
 
 async fn stats(State(state): State<AppState>) -> Result<Json<StatsResp>, (StatusCode, String)> {
+    let db_path = state.db_path.display().to_string();
+    let db_size_bytes = std::fs::metadata(&state.db_path).map(|m| m.len()).unwrap_or(0);
+    let mut wal_os = state.db_path.as_os_str().to_os_string();
+    wal_os.push("-wal");
+    let wal_size_bytes = std::fs::metadata(PathBuf::from(wal_os))
+        .map(|m| m.len())
+        .unwrap_or(0);
+
     let conn = state.conn.lock().unwrap();
+    let sqlite_version: String = conn
+        .query_row("SELECT sqlite_version()", [], |r| r.get(0))
+        .map_err(map_err)?;
+    let journal_mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .map_err(map_err)?;
     let total: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM history WHERE deleted_at IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(map_err)?;
+    let deleted: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM history WHERE deleted_at IS NOT NULL",
             [],
             |r| r.get(0),
         )
@@ -368,8 +397,14 @@ async fn stats(State(state): State<AppState>) -> Result<Json<StatsResp>, (Status
         .map(str::to_owned)
         .collect();
     Ok(Json(StatsResp {
+        db_path,
+        db_size_bytes,
+        wal_size_bytes,
+        sqlite_version,
+        journal_mode,
         columns,
         total,
+        deleted,
         distinct_commands,
         oldest_ts,
         newest_ts,
@@ -471,6 +506,7 @@ mod search_api_tests {
         }
         let state = AppState {
             conn: Arc::new(Mutex::new(conn)),
+            db_path: PathBuf::new(),
         };
         for (offset, multiline, total, expected) in [
             (0, false, 3, "three"),

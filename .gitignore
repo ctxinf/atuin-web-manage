@@ -19,4 +19,6 @@ AGENTS.md
 *.md
 todo.*
 /node_modules
+/web/node_modules
 /dist/
+/web/dist/

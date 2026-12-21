@@ -84,17 +84,18 @@ preview covers the entire database. Columns and theme persist locally.
 
 ### Frontend development
 
-Run `npm run preview` and open http://127.0.0.1:28057. This starts the
+Run `npm --prefix web run preview` and open http://127.0.0.1:28058. This starts the
 Rust server against your local Atuin database. Edits and deletes are real.
 To preview against a copy on another port, use
 
 ```sh
-npm run preview -- --db /path/to/history-copy.db --bind 127.0.0.1:9000
+npm --prefix web run preview -- --db /path/to/history-copy.db --bind 127.0.0.1:9000
 ```
 
-Restart the preview after changing `web/`. Cargo rebuilds the React bundle
-when inputs change and embeds it in the binary. Use `npm run build` to
-generate only the frontend. The generated `dist/` directory is ignored.
+Restart the preview after changing `web/src/`. Cargo (`scripts/build.rs`) rebuilds the
+React bundle via `scripts/build-web.mjs` when inputs change and embeds it from `OUT_DIR`
+into the binary. Use `npm --prefix web run build` to generate only the standalone
+frontend bundle at `web/dist/index.html` (ignored by git).
 
 ### Query syntax
 

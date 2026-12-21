@@ -335,6 +335,7 @@ mod tests {
         insert(&conn, 3, "ssh -p 28022 u1 pc");
         let state = AppState {
             conn: Arc::new(Mutex::new(conn)),
+            db_path: std::path::PathBuf::new(),
         };
         let first = request(&state, "ssh u1 pc", SortOrder::Relevance, 0, 1).await;
         assert_eq!(first.total, 2);
@@ -369,6 +370,7 @@ mod tests {
         .unwrap();
         let state = AppState {
             conn: Arc::new(Mutex::new(conn)),
+            db_path: std::path::PathBuf::new(),
         };
         let relevance = request(&state, "git", SortOrder::Relevance, 0, 500).await;
         assert_eq!(relevance.total, 200);
