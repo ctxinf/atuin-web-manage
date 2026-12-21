@@ -25,6 +25,12 @@ targets = [
 ]
 pr-run-mode = "plan"
 
+# cargo-dist 0.31 defaults to macos-14 for this target, which GitHub retired
+# on 2026-11-02; the job then never starts ("configuration
+# 'macos-14-arm64-us-default' is not supported").
+[workspace.metadata.dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
+
 [dependencies]
 axum = "0.7"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
