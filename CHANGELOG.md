@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1 — 2026-12-21
+
+- Rewrite README around the core loop — list, filter, clean up — with
+  screenshots (browser-wrapped hero shot, collapsed detail shots).
+
 ## 2.0.0 — 2026-12-21
 
 ### Terminal Web UI Redesign
