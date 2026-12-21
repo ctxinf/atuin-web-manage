@@ -202,6 +202,30 @@ svg {
   gap: 10px;
 }
 
+/* Brand doubles as the About button */
+button.brand {
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+}
+
+button.brand:hover:enabled {
+  background: none;
+  border-color: transparent;
+}
+
+button.brand:hover .brand-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+button.brand:focus-visible {
+  outline: 2px solid var(--brand-blue);
+  outline-offset: 3px;
+}
+
 .turtle-mark {
   width: 36px;
   height: 36px;
@@ -1385,6 +1409,63 @@ dialog.confirm-dialog {
 
 dialog.history-dialog {
   width: min(680px, 94vw);
+}
+dialog.about-dialog {
+  width: min(400px, 92vw);
+}
+
+.about-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.about-main .turtle-mark {
+  width: 56px;
+  height: 56px;
+}
+
+.about-name {
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--brand-blue);
+}
+
+.about-version {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.about-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.about-foot {
+  justify-content: space-between;
+}
+
+.about-github {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.about-github svg {
+  width: 18px;
+  height: 18px;
+}
+
+.about-github:hover {
+  color: var(--brand-blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .history-tabs {

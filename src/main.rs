@@ -19,7 +19,7 @@ mod search;
 static INDEX_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/index.html"));
 
 #[derive(Parser, Debug)]
-#[command(about = "Local web UI to manage atuin shell history")]
+#[command(version, about = "A local web UI for managing atuin shell history")]
 struct Args {
     /// Address to bind, e.g. 127.0.0.1:28057
     #[arg(long, default_value = "127.0.0.1:28057")]
@@ -359,6 +359,7 @@ async fn delete_history(
 
 #[derive(Debug, Serialize)]
 struct StatsResp {
+    version: &'static str,
     atuin_version: Option<String>,
     atuin_path: Option<String>,
     db_path: String,
@@ -488,6 +489,7 @@ async fn stats(State(state): State<AppState>) -> Result<Json<StatsResp>, (Status
         .map(str::to_owned)
         .collect();
     Ok(Json(StatsResp {
+        version: env!("CARGO_PKG_VERSION"),
         atuin_version,
         atuin_path,
         db_path,
