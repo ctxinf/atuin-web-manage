@@ -18,6 +18,12 @@ import {
   ChevronLeft,
   ChevronRight,
   TriangleAlert,
+  History,
+  Star,
+  Check,
+  Play,
+  ArrowUpToLine,
+  ArrowDownToLine,
 } from "lucide-react";
 import {
   Group,
@@ -70,11 +76,53 @@ function formatBytes(bytes) {
   return `${v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)} ${units[u]}`;
 }
 
-function formatTs(ns) {
-  if (ns == null) return "—";
-  const d = new Date(ns / 1e6);
+function formatLocalTs(ms) {
+  if (ms == null) return "—";
+  const d = new Date(ms);
   return `${d.toLocaleDateString("sv-SE")} ${d.toTimeString().slice(0, 8)}`;
 }
+
+function formatTs(ns) {
+  if (ns == null) return "—";
+  return formatLocalTs(ns / 1e6);
+}
+
+function formatRelativeTime(tsMs) {
+  if (!tsMs) return "—";
+  const diffSec = Math.max(0, Math.floor((Date.now() - tsMs) / 1000));
+  if (diffSec < 60) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins} ${mins === 1 ? "min" : "mins"} ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days} ${days === 1 ? "day" : "days"} ago`;
+  return new Date(tsMs).toLocaleDateString("sv-SE");
+}
+
+function snapshotKey(s) {
+  return JSON.stringify({
+    q: s.q || "",
+    filter: s.filter || "global",
+    context: s.context || "",
+    mode: s.mode || "fuzzy",
+    filters: (s.filters || []).map(({ field, op, value }) => ({
+      field,
+      op,
+      value,
+    })),
+  });
+}
+
+function isSnapshotEmpty(s) {
+  return (
+    !(s.q && s.q.trim()) &&
+    (!s.filters || s.filters.length === 0) &&
+    (s.filter || "global") === "global"
+  );
+}
+
+const MAX_QUERY_HISTORY = 50;
 
 function formatDuration(v) {
   if (v == null || v < 0) return "—";
@@ -356,10 +404,266 @@ function DedupeModal({ preview, error, busy, close, confirm }) {
   );
 }
 
+function HistoryModal({
+  history,
+  favorites,
+  onApply,
+  onToggleFav,
+  onEditFavTitle,
+  onRemoveHistory,
+  onClearHistory,
+  close,
+}) {
+  let dialog = useRef();
+  const [tab, setTab] = useState("history");
+  const [editingId, setEditingId] = useState(null);
+  const [draftTitle, setDraftTitle] = useState("");
+
+  useEffect(() => {
+    dialog.current.showModal();
+  }, []);
+
+  const favKeys = new Set(favorites.map((item) => snapshotKey(item.state)));
+  const items = tab === "history" ? history : favorites;
+
+  function startEdit(item) {
+    setEditingId(item.id);
+    setDraftTitle(item.title || "");
+  }
+
+  function saveEdit(id) {
+    onEditFavTitle(id, draftTitle.trim());
+    setEditingId(null);
+    setDraftTitle("");
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      className="history-dialog"
+      onCancel={close}
+      onClick={(e) => {
+        if (e.target === dialog.current) close();
+      }}
+    >
+      <div className="modal-body">
+        <div className="modal-head">
+          <span className="modal-title-row">
+            <History />
+            <span>QUERY // FILTER HISTORY</span>
+          </span>
+          <button type="button" onClick={close} aria-label="Close">
+            <X />
+          </button>
+        </div>
+
+        <div className="history-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "history"}
+            className={"history-tab" + (tab === "history" ? " active" : "")}
+            onClick={() => {
+              setTab("history");
+              setEditingId(null);
+            }}
+          >
+            <History />
+            <span>HISTORY</span>
+            <span className="history-tab-count">{history.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "favorites"}
+            className={"history-tab" + (tab === "favorites" ? " active" : "")}
+            onClick={() => {
+              setTab("favorites");
+              setEditingId(null);
+            }}
+          >
+            <Star />
+            <span>FAVORITES</span>
+            <span className="history-tab-count">{favorites.length}</span>
+          </button>
+        </div>
+
+        <div className="history-list">
+          {!items.length ? (
+            <div className="empty">
+              {tab === "history"
+                ? "NO FILTER HISTORY YET"
+                : "NO FAVORITE FILTERS SAVED"}
+            </div>
+          ) : (
+            items.map((item) => {
+              const s = item.state;
+              const isFav = favKeys.has(snapshotKey(s));
+              const isEditing = tab === "favorites" && editingId === item.id;
+              return (
+                <div key={item.id} className="history-item">
+                  <div className="history-item-head">
+                    <div className="history-item-meta">
+                      {tab === "favorites" &&
+                        (isEditing ? (
+                          <form
+                            className="history-title-form"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              saveEdit(item.id);
+                            }}
+                          >
+                            <input
+                              type="text"
+                              autoFocus
+                              value={draftTitle}
+                              placeholder="Enter favorite title…"
+                              onChange={(e) => setDraftTitle(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  e.stopPropagation();
+                                  setEditingId(null);
+                                }
+                              }}
+                            />
+                            <button
+                              type="submit"
+                              className="history-icon-btn"
+                              title="Save title"
+                              aria-label="Save title"
+                            >
+                              <Check />
+                            </button>
+                            <button
+                              type="button"
+                              className="history-icon-btn"
+                              title="Cancel"
+                              aria-label="Cancel edit"
+                              onClick={() => setEditingId(null)}
+                            >
+                              <X />
+                            </button>
+                          </form>
+                        ) : (
+                          <span className="history-fav-title">
+                            {item.title ? (
+                              <strong>{item.title}</strong>
+                            ) : (
+                              <span className="dim">Untitled favorite</span>
+                            )}
+                            <button
+                              type="button"
+                              className="history-icon-btn"
+                              title="Edit title"
+                              aria-label="Edit favorite title"
+                              onClick={() => startEdit(item)}
+                            >
+                              <Pencil />
+                            </button>
+                          </span>
+                        ))}
+                      <span
+                        className="history-time"
+                        title={new Date(item.ts).toLocaleString()}
+                      >
+                        {formatRelativeTime(item.ts)}
+                      </span>
+                    </div>
+
+                    <div className="history-item-actions">
+                      <button
+                        type="button"
+                        className={"history-icon-btn star-btn" + (isFav ? " starred" : "")}
+                        title={isFav ? "Remove from favorites" : "Add to favorites"}
+                        aria-label={isFav ? "Remove from favorites" : "Add to favorites"}
+                        onClick={() => onToggleFav(item)}
+                      >
+                        <Star />
+                      </button>
+                      {tab === "history" && (
+                        <button
+                          type="button"
+                          className="history-icon-btn"
+                          title="Delete history entry"
+                          aria-label="Delete history entry"
+                          onClick={() => onRemoveHistory(item.id)}
+                        >
+                          <Trash2 />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="history-run-btn"
+                        title="Apply query and filters"
+                        onClick={() => {
+                          onApply(s);
+                          close();
+                        }}
+                      >
+                        <Play />
+                        <span>RUN</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="history-item-chips">
+                    {s.q && (
+                      <span className="history-chip query-chip">
+                        <span className="dim">q:</span> {s.q}
+                      </span>
+                    )}
+                    {s.filter && s.filter !== "global" && (
+                      <span className="history-chip mode-chip">
+                        {s.filter}
+                        {s.context ? `: ${s.context}` : ""}
+                      </span>
+                    )}
+                    {s.mode && s.mode !== "fuzzy" && (
+                      <span className="history-chip mode-chip">{s.mode}</span>
+                    )}
+                    {(s.filters || []).map((rule, idx) => (
+                      <span
+                        key={idx}
+                        className="history-chip"
+                        title={rule.title || rule.label}
+                      >
+                        {rule.label}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="modal-foot">
+          {tab === "history" && history.length > 0 && (
+            <button
+              type="button"
+              className="danger"
+              onClick={onClearHistory}
+            >
+              <Trash2 />
+              CLEAR HISTORY
+            </button>
+          )}
+          <div className="spacer" />
+          <button type="button" className="primary" onClick={close}>
+            CLOSE
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 function App() {
   const [theme, setTheme] = stored("theme", "system");
   const [visible, setVisible] = stored("columns", defaults);
   const [colWidths, setColWidths] = stored("col_widths", {});
+  const [queryHistory, setQueryHistory] = stored("query_history", []);
+  const [queryFavorites, setQueryFavorites] = stored("query_favorites", []);
   const [size, resize] = stored("size", 50);
   const [multilineRender, setMultilineRender] = stored("ui_multiline_render", true);
   const [fixedScroll, setFixedScroll] = stored("ui_fixed_scroll", false);
@@ -370,7 +674,12 @@ function App() {
   const [contexts, setContexts] = useState([]);
   const [page, go] = useState(1);
   const [rev, reload] = useState(0);
-  const [data, show] = useState({ rows: [], total: 0, elapsed_ms: null });
+  const [data, show] = useState({
+    rows: [],
+    total: 0,
+    elapsed_ms: null,
+    fetched_at: null,
+  });
   const [stats, setStats] = useState(null);
   const [selected, select] = useState([]);
   const [error, fail] = useState("");
@@ -378,6 +687,7 @@ function App() {
   const [loading, wait] = useState(true);
   const [editor, edit] = useState(null);
   const [statusOpen, setStatusOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [dedupePreview, setDedupePreview] = useState(null);
   const [dedupeError, setDedupeError] = useState("");
   const [cellMenu, setCellMenu] = useState(null);
@@ -399,6 +709,7 @@ function App() {
         !["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) &&
         !editor &&
         !statusOpen &&
+        !historyOpen &&
         !dedupePreview
       ) {
         e.preventDefault();
@@ -407,7 +718,7 @@ function App() {
     }
     document.addEventListener("keydown", focus);
     return () => document.removeEventListener("keydown", focus);
-  }, [editor, statusOpen, dedupePreview]);
+  }, [editor, statusOpen, historyOpen, dedupePreview]);
 
   function change(part) {
     set((old) => ({ ...old, ...part }));
@@ -445,6 +756,47 @@ function App() {
       filters: old.filters.filter((x) => x.id !== id),
     }));
     go(1);
+  }
+
+  function applyHistorySnapshot(snap) {
+    set({
+      q: snap.q || "",
+      filter: snap.filter || "global",
+      context: snap.context || "",
+      mode: snap.mode || "fuzzy",
+      filters: (snap.filters || []).map((rule) => ({
+        ...rule,
+        id: nextFilterId.current++,
+      })),
+    });
+    go(1);
+  }
+
+  function toggleFavorite(item) {
+    const key = snapshotKey(item.state);
+    setQueryFavorites((old) => {
+      const exists = old.some((x) => snapshotKey(x.state) === key);
+      if (exists) return old.filter((x) => snapshotKey(x.state) !== key);
+      return [
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          ts: Date.now(),
+          title: item.title || "",
+          state: item.state,
+        },
+        ...old,
+      ];
+    });
+  }
+
+  function editFavoriteTitle(id, title) {
+    setQueryFavorites((old) =>
+      old.map((x) => (x.id === id ? { ...x, title } : x)),
+    );
+  }
+
+  function removeHistoryItem(id) {
+    setQueryHistory((old) => old.filter((x) => x.id !== id));
   }
 
   function startResize(e, colName) {
@@ -518,6 +870,33 @@ function App() {
           filters.map(({ field, op, value }) => ({ field, op, value })),
         );
       }
+      if (!isSnapshotEmpty(f)) {
+        const snap = {
+          q: f.q,
+          filter: f.filter,
+          context: f.context,
+          mode: f.mode,
+          filters: f.filters.map(({ field, op, value, label, title }) => ({
+            field,
+            op,
+            value,
+            label,
+            title,
+          })),
+        };
+        const key = snapshotKey(snap);
+        setQueryHistory((old) => {
+          if (old.length && snapshotKey(old[0].state) === key) {
+            return [{ ...old[0], ts: Date.now() }, ...old.slice(1)];
+          }
+          const entry = {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            ts: Date.now(),
+            state: snap,
+          };
+          return [entry, ...old].slice(0, MAX_QUERY_HISTORY);
+        });
+      }
       try {
         let result = await api(
           "history?" +
@@ -531,12 +910,12 @@ function App() {
         if (controller.signal.aborted) return;
         let last = Math.max(1, Math.ceil(result.total / size));
         if (page > last) go(last);
-        show(result);
+        show({ ...result, fetched_at: Date.now() });
         if (fixedScroll && table.current) table.current.scrollTop = 0;
       } catch (e) {
         if (!controller.signal.aborted) {
           fail(e.message);
-          show({ rows: [], total: 0, elapsed_ms: null });
+          show({ rows: [], total: 0, elapsed_ms: null, fetched_at: Date.now() });
         }
       } finally {
         if (!controller.signal.aborted) wait(false);
@@ -634,6 +1013,20 @@ function App() {
         ? selected.filter((id) => !ids.includes(id))
         : [...new Set([...selected, ...ids])],
     );
+  }
+
+  function scrollEdge(toBottom) {
+    if (fixedScroll && table.current) {
+      table.current.scrollTo({
+        top: toBottom ? table.current.scrollHeight : 0,
+        behavior: "smooth",
+      });
+    } else {
+      window.scrollTo({
+        top: toBottom ? document.documentElement.scrollHeight : 0,
+        behavior: "smooth",
+      });
+    }
   }
 
   return (
@@ -801,6 +1194,16 @@ function App() {
 
             <button
               type="button"
+              className="tui-reset history-btn"
+              onClick={() => setHistoryOpen(true)}
+              title="Filter & query history"
+            >
+              <History />
+              <span>history</span>
+            </button>
+
+            <button
+              type="button"
               className="tui-reset"
               onClick={() => change({ ...initial, q: f.q })}
             >
@@ -825,7 +1228,14 @@ function App() {
             <h2>RECORDS</h2>
             <span className="count-tag">{format(total)}</span>
             {data.elapsed_ms != null && (
-              <span className="time-tag" title="Query execution time">
+              <span
+                className="time-tag"
+                title={
+                  data.fetched_at
+                    ? `Queried at ${formatLocalTs(data.fetched_at)}`
+                    : "Query execution time"
+                }
+              >
                 {data.elapsed_ms < 10
                   ? `${data.elapsed_ms.toFixed(1)} ms`
                   : `${Math.round(data.elapsed_ms)} ms`}
@@ -1065,6 +1475,9 @@ function App() {
               ? `DB: ${format(stats.total)} TOTAL / ${format(stats.distinct_commands)} UNIQUE`
               : "DB: —"}
           </span>
+          {data.fetched_at && (
+            <span>LAST QUERY: {formatLocalTs(data.fetched_at)}</span>
+          )}
           <span>CLICK ROW TO SELECT · SHIFT+CLICK RANGE · [/] FOCUS SEARCH</span>
         </div>
 
@@ -1090,6 +1503,19 @@ function App() {
           />
         )}
 
+        {historyOpen && (
+          <HistoryModal
+            history={queryHistory}
+            favorites={queryFavorites}
+            onApply={applyHistorySnapshot}
+            onToggleFav={toggleFavorite}
+            onEditFavTitle={editFavoriteTitle}
+            onRemoveHistory={removeHistoryItem}
+            onClearHistory={() => setQueryHistory([])}
+            close={() => setHistoryOpen(false)}
+          />
+        )}
+
         {dedupePreview && (
           <DedupeModal
             preview={dedupePreview}
@@ -1108,6 +1534,25 @@ function App() {
           onAdd={addFilter}
           onClose={() => setCellMenu(null)}
         />
+
+        <div className="scroll-fab" aria-label="Scroll navigation">
+          <button
+            type="button"
+            title="Go to top"
+            aria-label="Go to top"
+            onClick={() => scrollEdge(false)}
+          >
+            <ArrowUpToLine />
+          </button>
+          <button
+            type="button"
+            title="Go to bottom"
+            aria-label="Go to bottom"
+            onClick={() => scrollEdge(true)}
+          >
+            <ArrowDownToLine />
+          </button>
+        </div>
 
         {notice && <output>{notice}</output>}
       </main>

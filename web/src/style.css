@@ -217,10 +217,12 @@ svg {
 .status-btn {
   padding: 4px 10px;
   min-height: 30px;
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
   border: 1.5px solid var(--border-strong);
   background: var(--surface);
-  color: var(--ink);
+  color: var(--brand-blue);
   border-radius: 3px;
 }
 
@@ -1381,6 +1383,181 @@ dialog.confirm-dialog {
   width: min(480px, 92vw);
 }
 
+dialog.history-dialog {
+  width: min(680px, 94vw);
+}
+
+.history-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+
+.history-tab {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  padding: 4px 10px;
+  min-height: 28px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.history-tab:hover:enabled {
+  background: var(--hover);
+  color: var(--ink);
+  border-color: var(--border);
+}
+
+.history-tab.active,
+.history-tab.active:hover:enabled {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
+.history-tab-count {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 55vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.history-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  border-radius: 3px;
+}
+
+.history-item:hover {
+  border-color: var(--border-strong);
+}
+
+.history-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.history-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.history-fav-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.history-title-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.history-title-form input {
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 12px;
+  width: 210px;
+}
+
+.history-time {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.history-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.history-icon-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  padding: 3px 5px;
+  min-height: 26px;
+  min-width: 26px;
+}
+
+.history-icon-btn:hover:enabled {
+  background: var(--hover);
+  color: var(--ink);
+  border-color: var(--border);
+}
+
+.star-btn.starred,
+.star-btn.starred:hover:enabled {
+  color: #eab308;
+}
+
+.star-btn.starred svg {
+  fill: currentColor;
+}
+
+.history-run-btn {
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.history-item-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.history-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--ink);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-chip.query-chip {
+  border-color: var(--brand-blue);
+}
+
+.history-chip.mode-chip {
+  color: var(--muted);
+  border-style: dashed;
+}
+
 .modal-head.danger-head {
   color: var(--danger);
   border-bottom-color: var(--danger);
@@ -1490,11 +1667,53 @@ dialog::backdrop {
   gap: 8px;
 }
 
+/* Floating Go Top / Go Bottom controls (flush right edge, slim vertical bar) */
+.scroll-fab {
+  position: fixed;
+  right: 0;
+  bottom: 24px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.scroll-fab button {
+  width: 22px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-right: none;
+  border-radius: 4px 0 0 0;
+  background: var(--surface);
+  color: var(--muted);
+  opacity: 0.82;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.scroll-fab button + button {
+  border-top: none;
+  border-radius: 0 0 0 4px;
+}
+
+.scroll-fab button svg {
+  width: 13px;
+  height: 13px;
+}
+
+.scroll-fab button:hover:enabled {
+  opacity: 1;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
 /* Toast notification */
 output {
   position: fixed;
   bottom: 18px;
-  right: 18px;
+  right: 32px;
   z-index: 50;
   background: var(--term-bg);
   color: var(--term-ink);
