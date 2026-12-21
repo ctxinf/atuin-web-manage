@@ -1,6 +1,6 @@
 [package]
 name = "atuin-web-manage"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 build = "scripts/build.rs"
 description = "A local web UI for managing atuin shell history"

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.2 — 2026-12-21
+
+- Selected/primary buttons (filter-mode, search-mode, theme, pagination,
+  modal CLOSE) now use the brand blue instead of near-black.
+
 ## 2.0.1 — 2026-12-21
 
 - Rewrite README around the core loop — list, filter, clean up — with
